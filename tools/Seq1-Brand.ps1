@@ -1,0 +1,420 @@
+﻿# SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception
+# In-memory SEQ-1 v0.2.0 branding, WebMIDI Out, Projects & Patterns (.seq1/.seq1bank),
+# localized Windows OTA fix, and SEQ-1 interactive manual.
+# Keeps sdk/ 100% unmodified on disk so upstream SHA-256 checks always pass.
+
+function Apply-Seq1Branding {
+    param(
+        [string]$Web,
+        [hashtable]$Replacements,
+        [switch]$IsPackage,
+        [string]$Version = 'v0.2.0'
+    )
+
+    # 1) Localized Windows OTA loader port fix (matches "Dispositivo audio USB" / "USB Audio Device")
+    $Replacements['/*FM1_SCRIPT*/'] = $Replacements['/*FM1_SCRIPT*/'].Replace(
+        '/fm.?1|felucca|sloop|clipper|ota|sinco|usb.?midi|composite/i',
+        '/fm.?1|felucca|sloop|clipper|ota|sinco|usb|compos/i'
+    )
+
+    # 2) Simulator WebMIDI Out + Live Flash Bridge (available in BOTH LocalPreview & Release Workbench!)
+    $simJs = $Replacements['/*FM1_SIM_SCRIPT*/']
+    $midiDrain = 'const midiOut=[];for(let i=0;i<64;i++){const r=c.sim_midi_output();if(!r)break;const len=r&255,port=r>>8;if(port===1&&len>0&&len<=16)midiOut.push(Array.from(new Uint8Array(c.memory.buffer,c.sim_file(),len)));}if(midiOut.length)message.midiOut=midiOut;return message;'
+    $simJs = $simJs.Replace('return message;', $midiDrain)
+    $flashHook = 'function receive(message) { if(message.midiOut&&globalThis.SEQ1MidiOut)globalThis.SEQ1MidiOut(message.midiOut); if(message.flash&&globalThis.SEQ1OnFlash)globalThis.SEQ1OnFlash(message.flash);'
+    $simJs = $simJs.Replace('function receive(message) {', $flashHook)
+    $Replacements['/*FM1_SIM_SCRIPT*/'] = $simJs
+
+    # 3) I18n branding overrides (English + Chinese fallback)
+    $i18n = $Replacements['/*FM1_I18N*/']
+    $i18n = $i18n.Replace('"FM1 Workbench"', '"SEQ-1 Workbench"')
+    $i18n = $i18n.Replace('"Workbench"', '"Compositional MIDI Sequencer"')
+    $i18n = $i18n.Replace('"Projects & sounds"', '"Projects & patterns"')
+    $i18n = $i18n.Replace('"Help"', '"Manual"')
+    $i18n = $i18n.Replace('"Official Open firmware"', "`"SEQ-1 $Version (FM1 Open SDK)`"")
+    $i18n = $i18n.Replace('"Play & edit"', '"Simulator"')
+    $i18n = $i18n.Replace('"Device update"', '"Flash & Update"')
+    $Replacements['/*FM1_I18N*/'] = $i18n
+
+    # 4) Global title, header logo, chassis markings & clean release badge
+    $Web = $Web.Replace('<html lang="zh-CN">', '<html lang="en">')
+    $Web = $Web.Replace('<title>FM1 工作台</title>', "<title>SEQ-1 $Version · Compositional MIDI Sequencer for M-VAVE FM-1</title>")
+    $Web = $Web.Replace('<b>FM1<span>M-VAVE</span></b>', '<b>SEQ-1<span>M-VAVE FM-1</span></b>')
+    $Web = $Web.Replace('<div class="device-brand">FM–1 <span>WORKBENCH</span></div>', '<div class="device-brand">SEQ–1 <span>M-VAVE FM-1</span></div>')
+    $Web = $Web.Replace('POLYPHONIC SYNTHESIZER', 'COMPOSITIONAL MIDI SEQUENCER')
+    $Web = $Web.Replace('8 TRACKS / 64 STEPS</span><span>6 ENGINES', '16 TRACKS · 64 STEPS · 6 GEN</span><span>14 MIDI FX · BLE/USB')
+    $Web = $Web.Replace('image-rendering:pixelated;', 'image-rendering:auto;')
+    $Web = $Web.Replace("`$('release-version').textContent=FM1_SIMULATOR.release_version||FM1_PACKAGE?.release_version||'';",
+                        "`$('release-version').textContent='$Version';")
+    $Web = $Web.Replace("`$('firmware-version').textContent=pkg.release_version;",
+                        "`$('firmware-version').textContent='$Version (FM1 Open V14 SDK)';")
+
+    # Skip legacy groovebox sample-bank init check after flashing SEQ-1
+    if ($IsPackage) {
+        $Web = $Web.Replace('await FM1EnsureSamples({', 'if(false)await FM1EnsureSamples({')
+        $Web = $Web.Replace("status('固件与采样区均已就绪。',100);", "status('SEQ-1 $Version flashed and verified! You may now close this tab and connect your DAW or iPad.',100);")
+    }
+
+    # 5) Clean SEQ-1 Sidebar (keep legacy IDs hidden so zero upstream JS errors)
+    $seq1Sidebar = @'
+<aside class="preset-home seq1-sidebar" aria-label="SEQ-1 Navigation & Quick Reference">
+<div class="preset-home-head">
+  <small>M-VAVE FM-1 FIRMWARE</small>
+  <strong>SEQ-1 v0.2.0</strong>
+  <span>16 Tracks · 6 Engines · 14 MIDI FX</span>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:14px">
+  <button type="button" class="primary" onclick="seq1TapBtn(12)">Play / Stop</button>
+  <button type="button" onclick="seq1TapBtn(13)">Rec</button>
+  <button type="button" onclick="seq1TapBtn(8)">HOME Matrix</button>
+  <button type="button" onclick="seq1TapBtn(11)">SEQ Steps</button>
+  <button type="button" onclick="seq1TapBtn(10)">ARP Gen</button>
+  <button type="button" onclick="seq1TapBtn(2)">MIDI FX</button>
+  <button type="button" onclick="seq1TapBtn(5)">LFO / Mod</button>
+  <button type="button" onclick="seq1TapBtn(4)">M8 Tables</button>
+  <button type="button" onclick="seq1TapBtn(3)">SEL Conduct</button>
+  <button type="button" onclick="seq1TapBtn(9)">SAVE Banks</button>
+  <button type="button" onclick="seq1TapBtn(6)">EDIT Keys</button>
+  <button type="button" onclick="seq1TapBtn(7)">GLO System</button>
+</div>
+<div style="font-size:11px;line-height:1.65;color:#9bb3bc;border-top:1px solid #303e45;padding-top:12px">
+  <div style="color:#d4f3e5;font-weight:600;margin-bottom:4px">Fixed Hardware Controls</div>
+  <div><code style="color:#a9efd7">ALGO</code> — Always Track 1–16</div>
+  <div><code style="color:#a9efd7">PRESETS</code> — Always Scene 1–16</div>
+  <div><code style="color:#a9efd7">SELECT</code> — Page Item / Row / Slot</div>
+  <div><code style="color:#a9efd7">MASTER</code> — 40–220 BPM (<code>SEL+</code> Vol)</div>
+  <div><code style="color:#a9efd7">OCT±</code> — Pages / Banks / OK-Cancel</div>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid #303e45;font-size:11px">
+  <a href="https://webarmonium.net" target="_blank" rel="noopener">webarmonium.net</a>
+  <a href="https://github.com/PaoloQuaranta/SEQ-1" target="_blank" rel="noopener">GitHub</a>
+</div>
+<div hidden>
+'@
+    $Web = $Web.Replace('<aside class="preset-home" aria-label="预设与常用操作">', $seq1Sidebar)
+    $Web = $Web.Replace('</aside>', '</div></aside>')
+
+    # Hide legacy 8-track synth footer cards (keep DOM nodes alive)
+    $Web = $Web.Replace('<div class="workspace-extras">', '<div class="workspace-extras" hidden>')
+
+    # 6) WebMIDI Out Bar above Simulator Hardware Panel
+    $midiUi = @'
+<div id="seq1-midi-bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;padding:8px 12px;border:1px solid #355046;border-radius:8px;background:#14211e;font-size:12px">
+<strong style="color:#a9efd7">SEQ-1 WEB MIDI OUT</strong>
+<button id="seq1-midi-connect" type="button" style="margin:0;padding:5px 10px;font-size:11px">Enable Web MIDI Out</button>
+<select id="seq1-midi-select" style="display:none;padding:4px 8px;font-size:11px"></select>
+<span id="seq1-midi-log" style="font-family:Consolas,monospace;color:#8bb6a6;margin-left:auto">Route simulator directly to your DAW / synth</span>
+</div>
+'@
+    $Web = $Web.Replace('<div class="device-scroll"', $midiUi + '<div class="device-scroll"')
+
+    # 7) Replace Projects & sounds tab content with SEQ-1 Projects & Patterns (.seq1 / .seq1bank Library)
+    $seq1Library = @'
+<section id="tab-library" role="tabpanel" aria-labelledby="mode-library" hidden>
+<div id="seq1-library-ui">
+  <h2 style="margin:0 0 6px;color:#e1eee9">Projects &amp; Patterns</h2>
+  <p style="margin:0 0 16px;color:#9cafb9">Inspect, export, import and back up your 16 RLE-compressed CRC32 Flash project banks (<code>.seq1</code> single bank or <code>.seq1bank</code> full 16-bank archive).</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+    <button type="button" class="primary" id="seq1-lib-refresh">Refresh 16 Banks</button>
+    <button type="button" id="seq1-lib-backup-all">Backup All 16 Banks (.seq1bank)</button>
+    <button type="button" id="seq1-lib-restore-all">Restore Full Backup (.seq1bank)</button>
+    <input type="file" id="seq1-lib-file-all" accept=".seq1bank,.bin" hidden>
+    <input type="file" id="seq1-lib-file-one" accept=".seq1" hidden>
+  </div>
+  <div id="seq1-lib-msg" style="font-size:12px;color:#a9efd7;min-height:20px;margin-bottom:12px"></div>
+  <div id="seq1-bank-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px"></div>
+  <div style="margin-top:18px;padding:12px 14px;border:1px solid #303e45;border-radius:8px;background:#141f25;font-size:12px;color:#94aab3">
+    <strong style="color:#d4f3e5">Tip:</strong> To save your current simulator composition into a bank, press <code>SAVE</code> on the FM-1 panel, pick a bank (<code>B1–B16</code>), select <code>Save</code>, and press <code>OCT+</code> twice — then click <strong>Refresh 16 Banks</strong> here to export it as a <code>.seq1</code> file. Direct USB-MIDI hardware bank transfer is planned for the next release.
+  </div>
+</div>
+<div hidden>
+'@
+    $Web = $Web.Replace('<section id="tab-library" role="tabpanel" aria-labelledby="mode-library" hidden>', $seq1Library)
+    $Web = $Web.Replace('</section>' + "`n" + '<section id="tab-manual"', '</div></section>' + "`n" + '<section id="tab-manual"')
+    $Web = $Web.Replace('</section>' + "`r`n" + '<section id="tab-manual"', '</div></section>' + "`r`n" + '<section id="tab-manual"')
+
+    # 8) Replace legacy DX7/808 Manual with SEQ-1 v0.2 Official Manual (keep legacy nodes hidden)
+    $seq1Manual = @'
+<section id="tab-manual" role="tabpanel" aria-labelledby="mode-manual" hidden>
+<div class="manual-heading">
+  <div>
+    <h2>SEQ-1 v0.2.0 Manual</h2>
+    <p>16-Track Compositional &amp; Performative MIDI Sequencer for the M-VAVE FM-1 · by Paolo Quaranta (<a href="https://webarmonium.net" target="_blank" rel="noopener">webarmonium.net</a>)</p>
+  </div>
+</div>
+<div class="manual-layout">
+  <aside class="manual-index">
+    <ol style="margin:0">
+      <li><a href="#seq1-m-start">1. Quick Start &amp; Architecture</a></li>
+      <li><a href="#seq1-m-ctrl">2. Hardware Controls &amp; Triad</a></li>
+      <li><a href="#seq1-m-cond">3. Global Conductor Hub (SEL)</a></li>
+      <li><a href="#seq1-m-gen">4. 6 Compositional Engines</a></li>
+      <li><a href="#seq1-m-fx">5. 14 MIDI FX &amp; Punch FX</a></li>
+      <li><a href="#seq1-m-mod">6. Cross-Track Mod Matrix &amp; LFOs</a></li>
+      <li><a href="#seq1-m-tbl">7. M8 Tables &amp; 16 Flash Banks</a></li>
+      <li><a href="#seq1-m-flash">8. Flashing, BLE-MIDI &amp; Recovery</a></li>
+    </ol>
+  </aside>
+  <div class="manual-body">
+    <article id="seq1-m-start" class="manual-chapter">
+      <h3>1. Quick Start &amp; Architecture</h3>
+      <p><strong>SEQ-1</strong> replaces the FM-1 internal synth engines with a dedicated 16-track hardware MIDI sequencer (USB-MIDI, BLE-MIDI, TRS DIN MIDI, plus a zero-footprint audition tone / metronome / analog clock sync).</p>
+      <ul>
+        <li><strong>16 Tracks × 4 Patterns (A–D) × 64 Steps</strong> mapped across MIDI Channels 1–16.</li>
+        <li><strong>7 Independent Lanes per Track:</strong> <code>Trig</code>, <code>Pitch</code> (with chord voicings &amp; inversions), <code>Velocity</code>, <code>Octave</code>, <code>Mod A</code>, <code>Mod B</code>, and <code>Aux</code> — each with its own independent length (<code>1..64</code>), clock divider/multiplier (<code>1/2..1/64</code>, triplets, dotted), direction, and phase.</li>
+        <li><strong>Factory Demo &amp; Blank Init:</strong> Press <kbd>SAVE</kbd>, turn <kbd>K2 (Action)</kbd> to <strong>Demo</strong> (16-track showcase) or <strong>Init</strong> (all 16 tracks completely blank &amp; silent), then press <kbd>OCT+</kbd> twice.</li>
+      </ul>
+    </article>
+    <article id="seq1-m-ctrl" class="manual-chapter">
+      <h3>2. Hardware Controls &amp; Fixed Left Triad</h3>
+      <div class="manual-table"><table>
+        <tr><th>Control</th><th>Function (Every Page)</th></tr>
+        <tr><td><kbd>ALGO</kbd></td><td><strong>Always</strong> selects active Track (<code>T1–T16</code>).</td></tr>
+        <tr><td><kbd>PRESETS</kbd></td><td><strong>Always</strong> switches Global Scene (<code>1–16</code>). Hold <kbd>SEL</kbd> + <kbd>PRESETS</kbd> for Track Pattern (<code>A–D</code>).</td></tr>
+        <tr><td><kbd>SELECT</kbd></td><td><strong>Always</strong> selects the multi-item element inside the current page (Lane, FX Slot, LFO, Mod Cord, Bank, Song Row, etc.). Hold <kbd>SEL</kbd> + <kbd>SELECT</kbd> for secondary item (Step Cursor, Table 1–16, Root, Dst Track).</td></tr>
+        <tr><td><kbd>MASTER</kbd></td><td><strong>Master Clock Tempo (40–220 BPM, 1 BPM step)</strong> with anti-jitter pickup. Hold <kbd>SEL</kbd> + <kbd>MASTER</kbd> for <strong>Audition Volume (0–100%)</strong>.</td></tr>
+        <tr><td><kbd>OCT+</kbd> / <kbd>OCT-</kbd></td><td>Confirm / Cancel in dialogs; Step Page (<code>1-16..49-64</code>) in <code>SEQ</code>; Track Bank (<code>1-8 / 9-16</code>) in <code>HOME</code>.</td></tr>
+        <tr><td><kbd>SEL</kbd> + White Key</td><td>Instant jump to <strong>Track 1–16</strong> from any page.</td></tr>
+        <tr><td>Page Buttons</td><td>Press an active page button again to cycle its subpages. White keys on parameter pages always act as a <strong>live musical audition keyboard</strong>.</td></tr>
+      </table></div>
+    </article>
+    <article id="seq1-m-cond" class="manual-chapter">
+      <h3>3. Global Conductor Hub (Tap SEL)</h3>
+      <ul>
+        <li><strong>SEL 1/3 — Tonnetz Conductor:</strong> Neo-Riemannian triad lattice. Keys <code>1:P 2:L 3:R 4:S 5:NegHarm 6:Bartok 7:Home</code> transform chords live across a 16-step progression.</li>
+        <li><strong>SEL 2/3 — Energy / Tension:</strong> Manual or automated curves (<code>Build / Wave / Climax / Drift</code> over <code>4/8/16/32</code> bars) modulating velocity, probability, and optional global Macro CC.</li>
+        <li><strong>SEL 3/3 — Groove &amp; Master Reset:</strong> 8 micro-timing groove templates (<code>Straight, MPC58, MPC66, Dilla, Triplet, Bossa, Rubato, Push</code>), polymetric Master Reset Bar (<code>Free / 4 / 8 / 16 / 32</code>), and global <code>FILL</code>.</li>
+      </ul>
+    </article>
+    <article id="seq1-m-gen" class="manual-chapter">
+      <h3>4. 6 Compositional Generative Engines (ARP 1/2 &amp; Pat Lab)</h3>
+      <p>Alongside the live <strong>Euclidean Ring</strong>, every track can run one of 6 compositional engines and freeze/<strong>BAKE</strong> any phrase into editable step lanes on <code>ARP 2/2</code>:</p>
+      <ul>
+        <li><strong>Bells (Change Ringing):</strong> Plain Hunt, Plain Bob, Grandsire, Rev Hunt with live braid diagram and key cell capture.</li>
+        <li><strong>Grammar (L-Systems):</strong> Develops a 2–6 note user motif via Inversion, Retrograde, Transposition, Augmentation, Ornamentation.</li>
+        <li><strong>Interf. (Schillinger &amp; Hocket):</strong> Multi-period rhythmic interference (<code>A:B:C</code>), Christoffel words, and cross-track Hocket interlocking.</li>
+        <li><strong>Tonnetz:</strong> Harmonic Gravity, Triads, and Negative Axis tracking the global Tonnetz Conductor.</li>
+        <li><strong>Counter (Counterpoint):</strong> Live Arvo Pärt Tintinnabuli, Contrary Motion, Oblique, and Delayed Canon derived from any track.</li>
+        <li><strong>Process:</strong> Genetic Breed/Morph between Pattern A &amp; B, plus Steve Reich Additive Process &amp; Phase Shift.</li>
+      </ul>
+    </article>
+    <article id="seq1-m-fx" class="manual-chapter">
+      <h3>5. 14 Musical MIDI FX (FX 1/2) &amp; Punch FX (FX 2/2)</h3>
+      <p>Three serial non-destructive MIDI FX slots per track (auditionable live on the keys): <code>Transp.</code>, <code>Harmony</code>, <code>VoiceLd</code>, <code>NegHarm</code>, <code>Echo</code>, <code>Bounce</code>, <code>Ornam.</code>, <code>Strum</code>, <code>Phase</code>, <code>Arp</code>, <code>Chance</code>, <code>Euclid</code>, <code>Fold</code>, and <code>PolyRt</code> (Polyrhythmic Ratchet <code>3:2, 5:4, 7:4, 5:2, 7:8, 3:4</code> with velocity ramp &amp; pitch step).</p>
+      <p><code>FX 2/2</code> provides 8 momentary/latching live <strong>Punch FX</strong> pads (keys 1–8): <code>Rep 1/16</code>, <code>Rep 1/32</code>, <code>Half</code>, <code>Double</code>, <code>Oct +1</code>, <code>Oct -1</code>, <code>Echo+</code>, <code>Drop</code>.</p>
+    </article>
+    <article id="seq1-m-mod" class="manual-chapter">
+      <h3>6. Cross-Track Mod Matrix (LFO 2/2) &amp; 4 Track LFOs (LFO 1/2)</h3>
+      <ul>
+        <li><strong>4 Track LFOs:</strong> 10 waveforms, 10 synced rates, 16 destinations including MIDI CCs, Aftertouch, Meta-Sequencing (Gate/Prob/Pitch/Vel/Micro), and full LFO-to-LFO cross-modulation.</li>
+        <li><strong>8 Cross-Track Patch Cords:</strong> Route <code>Pitch / Vel / Trig / LFO1 / Phase</code> from any track to another track's <code>Transp</code>, <code>Vel/Dk</code> (<strong>MIDI Sidechain Ducking</strong>), <code>Gate</code>, <code>Prob</code>, <code>LFO Rate/Depth</code>, or <strong>Causal <code>StepClk</code></strong>. Hold any white key (Src) + tap another white key (Dst) to patch in 2 touches.</li>
+      </ul>
+    </article>
+    <article id="seq1-m-tbl" class="manual-chapter">
+      <h3>7. M8 Micro-Tables (ENV) &amp; 16 RLE Flash Banks (SAVE)</h3>
+      <ul>
+        <li><strong>16 Micro-Tables:</strong> Dirtywave M8-style 8-row tick-rate tables (Pitch, Velocity, CC, Retrig/Loop/Kill), triggered from the <code>Aux</code> lane (alongside Cirklon Accumulators, Jumps, and Elektron Conditional Trigs <code>Fill / !Fill / 1st / !1st / Pre</code>).</li>
+        <li><strong>16 RLE Flash Banks:</strong> Column-transposed PackBits RLE + CRC32 storage across 512 KiB User Flash (a full 16-track project compresses to ~4–5 KiB). Export/import <code>.seq1</code> backups in the <strong>Projects &amp; Patterns</strong> tab.</li>
+      </ul>
+    </article>
+    <article id="seq1-m-flash" class="manual-chapter">
+      <h3>8. Flashing, BLE-MIDI &amp; Stock Recovery</h3>
+      <ul>
+        <li><strong>Flashing:</strong> Close all DAWs/MIDI apps (USB-MIDI is exclusive on Windows), connect the powered-on FM-1 via USB, open <strong>Flash &amp; Update</strong> in Chrome/Edge, click <strong>Connect device</strong>, tick the backup box, and click <strong>Start update</strong>.</li>
+        <li><strong>BLE-MIDI:</strong> Enabled automatically at boot in <code>Peripheral</code> mode (all 16 tracks send over USB + BLE). Connect directly inside iPad/iOS apps (e.g. AUM, GarageBand) or via MIDIberry + loopMIDI on Windows 11.</li>
+        <li><strong>Recovery:</strong> Expand <em>Recovery &amp; force update</em> in <strong>Flash &amp; Update</strong> to restore M-VAVE <strong>Original V15</strong> at any time.</li>
+      </ul>
+    </article>
+  </div>
+</div>
+<div hidden>
+'@
+    $Web = $Web.Replace('<section id="tab-manual" role="tabpanel" aria-labelledby="mode-manual" hidden>', $seq1Manual)
+    $Web = $Web.Replace('</section>' + "`n" + '</main>', '</div></section>' + "`n" + '</main>')
+    $Web = $Web.Replace('</section>' + "`r`n" + '</main>', '</div></section>' + "`r`n" + '</main>')
+
+    # 9) Append SEQ-1 Controller Script (WebMIDI Out + Quick Panel Buttons + 16-Bank .seq1/.seq1bank Manager)
+    $seq1Script = @'
+<script>
+(()=>{
+  'use strict';
+  const STORAGE_KEY = 'fm1.simulator.flash.v4';
+  const FLASH_BYTES = 536576;
+  const BANK_BASE = 0x2000;
+  const BANK_STRIDE = 0x8000;
+  const BANKS = 16;
+
+  // 1) Quick sidebar button tap helper (dispatches pointerdown/up on hardware panel buttons)
+  globalThis.seq1TapBtn = idx => {
+    const el = document.querySelector(`.panel-button[data-button="${idx}"]`);
+    if (!el) return;
+    el.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:1, isPrimary:true}));
+    setTimeout(() => el.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, pointerId:1, isPrimary:true})), 55);
+  };
+
+  // 2) WebMIDI Out bridge for Simulator
+  let outPort = null, txCount = 0;
+  const mBtn = document.getElementById('seq1-midi-connect');
+  const mSel = document.getElementById('seq1-midi-select');
+  const mLog = document.getElementById('seq1-midi-log');
+  globalThis.SEQ1MidiOut = list => {
+    for (const bytes of list) {
+      if (outPort) { try { outPort.send(bytes); } catch(_) {} }
+      if (bytes[0] < 0xF8 && mLog) {
+        txCount++;
+        mLog.textContent = 'MIDI TX #' + txCount + ': ' + bytes.map(b => b.toString(16).toUpperCase().padStart(2,'0')).join(' ');
+      }
+    }
+  };
+  if (mBtn) {
+    mBtn.onclick = async () => {
+      if (!navigator.requestMIDIAccess) { mLog.textContent = 'Web MIDI unavailable (use Chrome/Edge)'; return; }
+      try {
+        const access = await navigator.requestMIDIAccess();
+        const refresh = () => {
+          const outs = Array.from(access.outputs.values());
+          mSel.replaceChildren();
+          const none = document.createElement('option'); none.value = ''; none.textContent = '(Select MIDI Out port...)'; mSel.append(none);
+          outs.forEach(o => { const op = document.createElement('option'); op.value = o.id; op.textContent = o.name; mSel.append(op); });
+          mSel.style.display = 'inline-block';
+          if (outs.length && !outPort) { mSel.value = outs[0].id; outPort = outs[0]; mLog.textContent = 'Connected: ' + outPort.name; }
+        };
+        refresh();
+        access.onstatechange = refresh;
+        mSel.onchange = () => { outPort = access.outputs.get(mSel.value) || null; mLog.textContent = outPort ? ('Connected: ' + outPort.name) : 'Disconnected'; };
+        mBtn.textContent = 'Refresh MIDI Ports';
+      } catch(e) { mLog.textContent = 'MIDI denied: ' + e.message; }
+    };
+  }
+
+  // 3) 16-Bank .seq1 / .seq1bank Library Manager
+  function b64Decode(str) {
+    const bin = atob(str), out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function b64Encode(bytes) {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      s += String.fromCharCode(...bytes.subarray(i, Math.min(bytes.length, i + 0x8000)));
+    }
+    return btoa(s);
+  }
+  let cachedFlash = null;
+  globalThis.SEQ1OnFlash = bytes => { cachedFlash = bytes.slice(); renderBanks(); };
+  function readFlash() {
+    if (cachedFlash && cachedFlash.length === FLASH_BYTES) return cachedFlash;
+    try {
+      const s = localStorage.getItem(STORAGE_KEY);
+      if (s) { const b = b64Decode(s); if (b.length === FLASH_BYTES) { cachedFlash = b; return b; } }
+    } catch(_) {}
+    const blank = new Uint8Array(FLASH_BYTES); blank.fill(0xFF);
+    return blank;
+  }
+  function writeFlash(bytes) {
+    cachedFlash = bytes.slice();
+    localStorage.setItem(STORAGE_KEY, b64Encode(cachedFlash));
+  }
+  function downloadBlob(bytes, name) {
+    const url = URL.createObjectURL(new Blob([bytes], {type:'application/octet-stream'}));
+    const a = document.createElement('a'); a.href = url; a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function parseBank(flash, idx) {
+    const off = BANK_BASE + idx * BANK_STRIDE;
+    const v = new DataView(flash.buffer, flash.byteOffset + off, 32);
+    const magic = v.getUint32(0, true);
+    if (magic !== 0x32514553) return { used: false };
+    const ver = v.getUint16(4, true);
+    const comp = v.getUint32(12, true);
+    const crc = v.getUint32(16, true);
+    const bpm = (v.getUint16(20, true) / 10).toFixed(1);
+    return { used: true, ver, comp, crc, bpm };
+  }
+
+  const grid = document.getElementById('seq1-bank-grid');
+  const msg = document.getElementById('seq1-lib-msg');
+  const fileOne = document.getElementById('seq1-lib-file-one');
+  const fileAll = document.getElementById('seq1-lib-file-all');
+  let importTarget = 0;
+
+  function renderBanks() {
+    if (!grid) return;
+    const flash = readFlash();
+    grid.replaceChildren();
+    for (let i = 0; i < BANKS; i++) {
+      const info = parseBank(flash, i);
+      const card = document.createElement('div');
+      card.style.cssText = 'padding:12px;border:1px solid ' + (info.used ? '#4c7c68' : '#303e45') + ';border-radius:8px;background:#141f25;font-size:12px';
+      const num = String(i + 1).padStart(2, '0');
+      card.innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
+        '<strong style="color:' + (info.used ? '#a9efd7' : '#8598a0') + ';font-size:14px">Bank ' + (i + 1) + '</strong>' +
+        '<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:' + (info.used ? '#214235;color:#bdf5de' : '#1f2b31;color:#788c94') + '">' + (info.used ? 'SAVED' : 'EMPTY') + '</span></div>' +
+        '<div style="color:#9bb0b8;font-size:11px;min-height:32px;margin-bottom:8px">' +
+        (info.used ? (info.bpm + ' BPM · ' + (info.comp / 1024).toFixed(1) + ' KiB RLE<br>CRC <code>' + info.crc.toString(16).padStart(8,'0') + '</code>') : 'Empty 32 KiB RLE slot') +
+        '</div>' +
+        '<div style="display:flex;gap:6px">' +
+        '<button type="button" data-exp="' + i + '" style="flex:1;margin:0;padding:5px 6px;font-size:11px"' + (info.used ? '' : ' disabled') + '>Export .seq1</button>' +
+        '<button type="button" data-imp="' + i + '" style="flex:1;margin:0;padding:5px 6px;font-size:11px">Import .seq1</button>' +
+        '</div>';
+      grid.append(card);
+    }
+    grid.querySelectorAll('[data-exp]').forEach(b => b.onclick = () => {
+      const idx = Number(b.dataset.exp), flash = readFlash();
+      const slice = flash.slice(BANK_BASE + idx * BANK_STRIDE, BANK_BASE + (idx + 1) * BANK_STRIDE);
+      downloadBlob(slice, 'SEQ1_Bank_' + String(idx + 1).padStart(2, '0') + '.seq1');
+      msg.textContent = 'Exported Bank ' + (idx + 1) + ' (.seq1, 32 KiB RLE + CRC32).';
+    });
+    grid.querySelectorAll('[data-imp]').forEach(b => b.onclick = () => {
+      importTarget = Number(b.dataset.imp);
+      fileOne.value = ''; fileOne.click();
+    });
+  }
+
+  if (fileOne) {
+    fileOne.onchange = async () => {
+      const f = fileOne.files[0]; if (!f) return;
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      if (bytes.length !== BANK_STRIDE || new DataView(bytes.buffer).getUint32(0, true) !== 0x32514553) {
+        msg.textContent = 'Invalid .seq1 file (expected 32 KiB SEQ2 RLE bank).'; return;
+      }
+      const flash = readFlash().slice();
+      flash.set(bytes, BANK_BASE + importTarget * BANK_STRIDE);
+      writeFlash(flash);
+      renderBanks();
+      msg.textContent = 'Imported into Bank ' + (importTarget + 1) + '! Reload the page to load it in the simulator (SAVE -> Load Bank ' + (importTarget + 1) + ').';
+    };
+  }
+  const btnRef = document.getElementById('seq1-lib-refresh');
+  if (btnRef) btnRef.onclick = () => { renderBanks(); msg.textContent = 'Refreshed 16 Flash banks from browser storage.'; };
+  const btnBak = document.getElementById('seq1-lib-backup-all');
+  if (btnBak) btnBak.onclick = () => {
+    downloadBlob(readFlash(), 'SEQ-1_v0.2.0_AllBanks.seq1bank');
+    msg.textContent = 'Downloaded full 16-bank backup (.seq1bank, 524 KiB).';
+  };
+  const btnRes = document.getElementById('seq1-lib-restore-all');
+  if (btnRes) btnRes.onclick = () => { fileAll.value = ''; fileAll.click(); };
+  if (fileAll) {
+    fileAll.onchange = async () => {
+      const f = fileAll.files[0]; if (!f) return;
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      if (bytes.length !== FLASH_BYTES) { msg.textContent = 'Invalid .seq1bank file (expected 536,576 bytes).'; return; }
+      writeFlash(bytes);
+      renderBanks();
+      msg.textContent = 'Restored full 16-bank backup! Reload the page to activate in simulator.';
+    };
+  }
+  document.addEventListener('fm1-view-change', renderBanks);
+  // Default UI language to English on first visit if unset
+  const lang = document.getElementById('language');
+  if (lang && lang.value !== 'en') { lang.value = 'en'; lang.dispatchEvent(new Event('change')); }
+  renderBanks();
+})();
+</script>
+</html>
+'@
+    $Web = $Web.Replace('</html>', $seq1Script)
+
+    return $Web
+}
