@@ -46,7 +46,7 @@ static uint8_t scale_is_minor(uint8_t sc)
     return (sc == 1U || sc == 2U || sc == 3U || sc == 6U || sc == 7U || sc == 10U) ? 1U : 0U;
 }
 
-static void tonnetz_transform(uint8_t move, uint8_t *root_pc, uint8_t *is_minor)
+static SZ_FN void tonnetz_transform(uint8_t move, uint8_t *root_pc, uint8_t *is_minor)
 {
     uint8_t r = *root_pc % 12U, m = *is_minor ? 1U : 0U;
     switch (move) {
@@ -89,7 +89,7 @@ SZ_FN void seq_tonnetz_init(void)
     }
 }
 
-void seq_tonnetz_reset_home(void)
+SZ_FN void seq_tonnetz_reset_home(void)
 {
     seq_tonnetz_t *tz = &seq.tonnetz;
     tz->root_pc = seq.global_root % 12U;
@@ -108,7 +108,7 @@ SZ_FN void seq_tonnetz_apply_move(uint8_t move, uint8_t store_slot)
     }
 }
 
-void seq_tonnetz_select_step(uint8_t step)
+SZ_FN void seq_tonnetz_select_step(uint8_t step)
 {
     seq_tonnetz_t *tz = &seq.tonnetz;
     uint8_t len = tz->prog_len ? tz->prog_len : 1U;
@@ -118,7 +118,7 @@ void seq_tonnetz_select_step(uint8_t step)
     tz->is_minor = tz->prog_minor[tz->prog_step] ? 1U : 0U;
 }
 
-void seq_tonnetz_tick(void)
+SZ_FN void seq_tonnetz_tick(void)
 {
     seq_tonnetz_t *tz = &seq.tonnetz;
     if (tz->prog_rate == 0U || tz->prog_len <= 1U) return;
@@ -165,6 +165,16 @@ SZ_FN void seq_gen_reset_rt(uint8_t track)
     rt->last_src_note = -1;
 }
 
+static const uint8_t gen_defs[SEQ_GEN_COUNT][5] = {
+    { 0, 0, 0, 0, 0 },   /* OFF */
+    { 1, 6, 0, 0, 0 },   /* CHANGE_RING */
+    { 0, 4, 2, 16, 0 },  /* GRAMMAR */
+    { 0, 5, 3, 0, 0 },   /* SCHILLINGER */
+    { 0, 75, 0, 0, 2 },  /* TONNETZ */
+    { 0, 0, 0, 3, 0 },   /* COUNTER (p1 adjusted for track==0) */
+    { 0, 50, 15, 0, 0 }  /* PROCESS */
+};
+
 SZ_FN void seq_gen_set_engine(uint8_t track, uint8_t engine)
 {
     if (track >= SEQ_TRACKS) return;
@@ -172,30 +182,12 @@ SZ_FN void seq_gen_set_engine(uint8_t track, uint8_t engine)
     if (engine >= SEQ_GEN_COUNT) engine = SEQ_GEN_OFF;
     p->gen.engine = engine;
     if (p->gen.seed == 0U) p->gen.seed = (uint16_t)(1U + track * 7U);
-
-    switch (engine) {
-    case SEQ_GEN_CHANGE_RING:
-        p->gen.submode = 1U; p->gen.p1 = 6U; p->gen.p2 = 0U; p->gen.p3 = 0U; p->gen.p4 = 0U;
-        break;
-    case SEQ_GEN_GRAMMAR:
-        p->gen.submode = 0U; p->gen.p1 = 4U; p->gen.p2 = 2U; p->gen.p3 = 16U; p->gen.p4 = 0U;
-        break;
-    case SEQ_GEN_SCHILLINGER:
-        p->gen.submode = 0U; p->gen.p1 = 5U; p->gen.p2 = 3U; p->gen.p3 = 0U; p->gen.p4 = 0U;
-        break;
-    case SEQ_GEN_TONNETZ:
-        p->gen.submode = 0U; p->gen.p1 = 75U; p->gen.p2 = 0U; p->gen.p3 = 0U; p->gen.p4 = 2U;
-        break;
-    case SEQ_GEN_COUNTER:
-        p->gen.submode = 0U; p->gen.p1 = (track == 0U) ? 1U : 0U; p->gen.p2 = 0U; p->gen.p3 = 3U; p->gen.p4 = 0U;
-        break;
-    case SEQ_GEN_PROCESS:
-        p->gen.submode = 0U; p->gen.p1 = 50U; p->gen.p2 = 15U; p->gen.p3 = 0U; p->gen.p4 = 0U;
-        break;
-    default:
-        p->gen.submode = 0; p->gen.p1 = 0; p->gen.p2 = 0; p->gen.p3 = 0; p->gen.p4 = 0;
-        break;
-    }
+    const uint8_t *d = gen_defs[engine];
+    p->gen.submode = d[0];
+    p->gen.p1 = (engine == SEQ_GEN_COUNTER && track == 0U) ? 1U : d[1];
+    p->gen.p2 = d[2];
+    p->gen.p3 = d[3];
+    p->gen.p4 = d[4];
     seq_gen_reset_rt(track);
 }
 
@@ -212,100 +204,105 @@ SZ_FN void seq_gen_capture_cell_note(uint8_t track, uint8_t note)
     p->trig[cell_len - 1U].flags |= SEQ_TRIG_ACTIVE;
 }
 
+static SZ_FN uint8_t step_other_track(uint8_t cur, uint8_t self, int delta)
+{
+    int ns = clamp_i((int)cur + delta, 0, SEQ_TRACKS - 1);
+    if (ns == (int)self) ns = clamp_i(ns + (delta > 0 ? 1 : -1), 0, SEQ_TRACKS - 1);
+    return (uint8_t)ns;
+}
+
+static SZ_FN void step_clamped(uint8_t *v, int delta, int lo, int hi)
+{
+    *v = (uint8_t)clamp_i((int)*v + delta, lo, hi);
+}
+
 SZ_FN void seq_gen_edit_param(uint8_t track, uint8_t idx, int delta)
 {
-    if (track >= SEQ_TRACKS || !delta) return;
+    if (track >= SEQ_TRACKS || !delta || idx >= 3U) return;
     seq_gen_cfg_t *g = &seq_track_pat(track)->gen;
 
     switch (g->engine) {
     case SEQ_GEN_CHANGE_RING:
-        if (idx == 0U) { g->submode = (uint8_t)clamp_i((int)g->submode + delta, 0, 3); seq_gen_reset_rt(track); }
-        else if (idx == 1U) { g->p1 = (uint8_t)clamp_i((int)g->p1 + delta, 4, 8); seq_gen_reset_rt(track); }
-        else if (idx == 2U) { g->p2 = (uint8_t)clamp_i((int)g->p2 + delta, 0, 7); }
+        if (idx == 0U) { step_clamped(&g->submode, delta, 0, 3); seq_gen_reset_rt(track); }
+        else if (idx == 1U) { step_clamped(&g->p1, delta, 4, 8); seq_gen_reset_rt(track); }
+        else step_clamped(&g->p2, delta, 0, 7);
         break;
     case SEQ_GEN_GRAMMAR:
-        if (idx == 0U) { g->submode = (uint8_t)clamp_i((int)g->submode + delta, 0, 4); seq_gen_reset_rt(track); }
-        else if (idx == 1U) { g->p1 = (uint8_t)clamp_i((int)g->p1 + delta, 2, 6); }
-        else if (idx == 2U) { g->p2 = (uint8_t)clamp_i((int)g->p2 + delta, 0, 7); }
+        if (idx == 0U) { step_clamped(&g->submode, delta, 0, 4); seq_gen_reset_rt(track); }
+        else if (idx == 1U) step_clamped(&g->p1, delta, 2, 6);
+        else step_clamped(&g->p2, delta, 0, 7);
         break;
     case SEQ_GEN_SCHILLINGER:
         if (idx == 0U) {
             uint8_t nm = (delta > 0) ? 1U : 0U;
             if (nm != g->submode) {
                 g->submode = nm;
-                if (nm == 0U) { g->p1 = 5U; g->p2 = 3U; g->p3 = 0U; g->p4 = 0U; }
-                else          { g->p1 = (track == 0U) ? 1U : 0U; g->p2 = 0U; g->p3 = 85U; g->p4 = 12U; }
+                g->p1 = nm ? (track == 0U ? 1U : 0U) : 5U;
+                g->p2 = nm ? 0U : 3U; g->p3 = nm ? 85U : 0U; g->p4 = nm ? 12U : 0U;
                 seq_gen_reset_rt(track);
             }
         } else if (g->submode == 0U) {
-            if (idx == 1U) g->p1 = (uint8_t)clamp_i((int)g->p1 + delta, 2, 12);
-            else if (idx == 2U) g->p2 = (uint8_t)clamp_i((int)g->p2 + delta, 2, 12);
+            step_clamped(idx == 1U ? &g->p1 : &g->p2, delta, 2, 12);
+        } else if (idx == 1U) {
+            g->p1 = step_other_track(g->p1, track, delta);
         } else {
-            if (idx == 1U) {
-                int ns = clamp_i((int)g->p1 + delta, 0, SEQ_TRACKS - 1);
-                if (ns == (int)track) ns = clamp_i(ns + (delta > 0 ? 1 : -1), 0, SEQ_TRACKS - 1);
-                g->p1 = (uint8_t)ns;
-            } else if (idx == 2U) g->p2 = (uint8_t)clamp_i((int)g->p2 + delta, 0, 3);
+            step_clamped(&g->p2, delta, 0, 3);
         }
         break;
     case SEQ_GEN_TONNETZ:
-        if (idx == 0U) g->p1 = (uint8_t)clamp_i((int)g->p1 + delta * 5, 0, 100);
-        else if (idx == 1U) g->submode = (uint8_t)clamp_i((int)g->submode + delta, 0, 2); /* Gravity / Triad / NegAxis */
-        else if (idx == 2U) g->p4 = (uint8_t)clamp_i((int)g->p4 + delta, 0, 4);
+        if (idx == 0U) step_clamped(&g->p1, delta * 5, 0, 100);
+        else if (idx == 1U) step_clamped(&g->submode, delta, 0, 2);
+        else step_clamped(&g->p4, delta, 0, 4);
         break;
     case SEQ_GEN_COUNTER:
-        if (idx == 0U) g->submode = (uint8_t)clamp_i((int)g->submode + delta, 0, 3);
-        else if (idx == 1U) {
-            int ns = clamp_i((int)g->p1 + delta, 0, SEQ_TRACKS - 1);
-            if (ns == (int)track) ns = clamp_i(ns + (delta > 0 ? 1 : -1), 0, SEQ_TRACKS - 1);
-            g->p1 = (uint8_t)ns;
-        } else if (idx == 2U) {
-            g->p2 = (uint8_t)clamp_i((int)g->p2 + delta, 0, g->submode == 3U ? 7 : 3);
-        }
+        if (idx == 0U) step_clamped(&g->submode, delta, 0, 3);
+        else if (idx == 1U) g->p1 = step_other_track(g->p1, track, delta);
+        else step_clamped(&g->p2, delta, 0, g->submode == 3U ? 7 : 3);
         break;
     case SEQ_GEN_PROCESS:
         if (idx == 0U) {
             uint8_t nm = (uint8_t)clamp_i((int)g->submode + delta, 0, 2);
             if (nm != g->submode) {
-                g->submode = nm;
-                if (nm == 0U)      { g->p1 = 50U; g->p2 = 15U; g->p3 = 0U; }
-                else if (nm == 1U) { g->p1 = 8U;  g->p2 = 2U;  g->p3 = 1U; }
-                else               { g->p1 = 2U;  g->p2 = 8U;  g->p3 = 1U; }
+                static const uint8_t pd[3][3] = { {50,15,0}, {8,2,1}, {2,8,1} };
+                g->submode = nm; g->p1 = pd[nm][0]; g->p2 = pd[nm][1]; g->p3 = pd[nm][2];
                 seq_gen_reset_rt(track);
             }
-        } else if (g->submode == 0U) { /* Breed A<->B */
-            if (idx == 1U) g->p1 = (uint8_t)clamp_i((int)g->p1 + delta * 5, 0, 100);
-            else if (idx == 2U) g->p2 = (uint8_t)clamp_i((int)g->p2 + delta * 5, 0, 50);
-        } else if (g->submode == 1U) { /* Reich Additive */
-            if (idx == 1U) g->p1 = (uint8_t)clamp_i((int)g->p1 + delta, 4, 16);
-            else if (idx == 2U) g->p2 = (uint8_t)clamp_i((int)g->p2 + delta, 1, 4);
-        } else { /* Reich Phase */
-            if (idx == 1U) g->p1 = (uint8_t)clamp_i((int)g->p1 + delta, 1, 8);
-            else if (idx == 2U) g->p2 = (uint8_t)clamp_i((int)g->p2 + delta, 2, 16);
+        } else {
+            static const uint8_t pl[3][2][3] = {
+                { {0,100,5}, {0,50,5} }, { {4,16,1}, {1,4,1} }, { {1,8,1}, {2,16,1} }
+            };
+            const uint8_t *l = pl[g->submode < 3U ? g->submode : 2U][idx - 1U];
+            step_clamped(idx == 1U ? &g->p1 : &g->p2, delta * (int)l[2], l[0], l[1]);
         }
         break;
     default: break;
     }
 }
 
+static const char *const gen_plabels[9][3] = {
+    { "Method",  "Bells",  "Rotate" }, /* 0: CHANGE_RING */
+    { "Form",    "Cell",   "Shift"  }, /* 1: GRAMMAR */
+    { "Mode",    "Wave A", "Wave B" }, /* 2: SCHILLINGER sub 0 */
+    { "Mode",    "Source", "Rule"   }, /* 3: SCHILLINGER sub 1 */
+    { "Gravity", "Voice",  "Octave" }, /* 4: TONNETZ */
+    { "Style",   "Source", "Voice"  }, /* 5: COUNTER */
+    { "Mode",    "Morph",  "Mutate" }, /* 6: PROCESS sub 0 */
+    { "Mode",    "Cycle",  "Reps"   }, /* 7: PROCESS sub 1 */
+    { "Mode",    "Bars",   "Steps"  }  /* 8: PROCESS sub 2 */
+};
+
 SZ_FN const char *seq_gen_param_label(const seq_gen_cfg_t *g, uint8_t idx)
 {
     if (idx >= 3U) return "";
-    switch (g->engine) {
-    case SEQ_GEN_CHANGE_RING: return idx == 0U ? "Method" : idx == 1U ? "Bells" : "Rotate";
-    case SEQ_GEN_GRAMMAR:     return idx == 0U ? "Form" : idx == 1U ? "Cell" : "Shift";
-    case SEQ_GEN_SCHILLINGER:
-        if (idx == 0U) return "Mode";
-        return g->submode == 0U ? (idx == 1U ? "Wave A" : "Wave B") : (idx == 1U ? "Source" : "Rule");
-    case SEQ_GEN_TONNETZ:     return idx == 0U ? "Gravity" : idx == 1U ? "Voice" : "Octave";
-    case SEQ_GEN_COUNTER:     return idx == 0U ? "Style" : idx == 1U ? "Source" : (g->submode == 3U ? "Delay" : "Voice");
-    case SEQ_GEN_PROCESS:
-        if (idx == 0U) return "Mode";
-        if (g->submode == 0U) return idx == 1U ? "Morph" : "Mutate";
-        if (g->submode == 1U) return idx == 1U ? "Cycle" : "Reps";
-        return idx == 1U ? "Bars" : "Steps";
-    default: return "--";
-    }
+    if (g->engine == SEQ_GEN_COUNTER && g->submode == 3U && idx == 2U) return "Delay";
+    uint8_t row = 255U;
+    if (g->engine == SEQ_GEN_CHANGE_RING) row = 0U;
+    else if (g->engine == SEQ_GEN_GRAMMAR) row = 1U;
+    else if (g->engine == SEQ_GEN_SCHILLINGER) row = g->submode ? 3U : 2U;
+    else if (g->engine == SEQ_GEN_TONNETZ) row = 4U;
+    else if (g->engine == SEQ_GEN_COUNTER) row = 5U;
+    else if (g->engine == SEQ_GEN_PROCESS) row = (uint8_t)(6U + (g->submode < 3U ? g->submode : 2U));
+    return row < 9U ? gen_plabels[row][idx] : "--";
 }
 
 SZ_FN void seq_gen_param_value(const seq_gen_cfg_t *g, uint8_t idx, char out[12], unsigned *pct)
@@ -385,7 +382,7 @@ const char *seq_gen_link_rule_name(const seq_gen_cfg_t *g)
 
 /* ==================== CORE EVALUATOR FOR ALL 6 ENGINES ==================== */
 
-static void cr_permute_row(uint8_t order[8], uint8_t n, uint8_t method, uint8_t row_idx)
+static SZ_FN void cr_permute_row(uint8_t order[8], uint8_t n, uint8_t method, uint8_t row_idx)
 {
     uint8_t start = (row_idx & 1U) ? 1U : 0U;
     if (method == 1U && (row_idx % (2U * n)) == (uint8_t)(2U * n - 1U)) start = 2U;
@@ -396,7 +393,7 @@ static void cr_permute_row(uint8_t order[8], uint8_t n, uint8_t method, uint8_t 
     }
 }
 
-static uint8_t nearest_triad_note(int ref_note, uint8_t voice_mode, uint8_t *alt_state)
+static SZ_FN uint8_t nearest_triad_note(int ref_note, uint8_t voice_mode, uint8_t *alt_state)
 {
     uint8_t pcs[3]; seq_tonnetz_triad_pcs(pcs);
     uint8_t up = (voice_mode == 0U || voice_mode == 2U) ? 1U : (voice_mode == 1U) ? 0U : (((*alt_state)++ & 1U) == 0U);
@@ -413,7 +410,7 @@ static uint8_t nearest_triad_note(int ref_note, uint8_t voice_mode, uint8_t *alt
     return (uint8_t)clamp_i(ref_note, 24, 108);
 }
 
-static uint8_t extract_motif(const seq_pattern_t *p, uint8_t n, uint8_t out_notes[8])
+static SZ_FN uint8_t extract_motif(const seq_pattern_t *p, uint8_t n, uint8_t out_notes[8])
 {
     uint8_t got = 0;
     uint8_t tlen = p->lanes[SEQ_LANE_TRIG].length;

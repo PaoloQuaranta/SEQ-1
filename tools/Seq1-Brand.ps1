@@ -11,10 +11,21 @@ function Apply-Seq1Branding {
         [string]$Version = 'v0.2.0'
     )
 
-    # 1) Localized Windows OTA loader port fix (matches "Dispositivo audio USB" / "USB Audio Device")
+    # 1) Localized Windows OTA loader port + reconnect fix
+    #    - Matches "Dispositivo audio USB" / "USB Audio Device"
+    #    - In waitFor(), probes all MIDI ports (query(17) still authenticates the 27-byte FM1 identity!)
+    #      and accepts any ota-* loader identity when waiting for loader reconnect.
     $Replacements['/*FM1_SCRIPT*/'] = $Replacements['/*FM1_SCRIPT*/'].Replace(
         '/fm.?1|felucca|sloop|clipper|ota|sinco|usb.?midi|composite/i',
         '/fm.?1|felucca|sloop|clipper|ota|sinco|usb|compos/i'
+    )
+    $Replacements['/*FM1_SCRIPT*/'] = $Replacements['/*FM1_SCRIPT*/'].Replace(
+        'try {device=await this.discover(this.force);}',
+        'try {device=await this.discover(true);}'
+    )
+    $Replacements['/*FM1_SCRIPT*/'] = $Replacements['/*FM1_SCRIPT*/'].Replace(
+        'if(device.identity===identity || (legacyLoader && /^ota-/i.test(device.identity))) {',
+        'if(device.identity===identity || ((legacyLoader || /^ota-/i.test(identity)) && /^ota-/i.test(device.identity))) {'
     )
 
     # 2) Simulator WebMIDI Out + Live Flash Bridge (available in BOTH LocalPreview & Release Workbench!)

@@ -1067,10 +1067,21 @@ UI_FN void execute_confirm(void)
         (void)fm1_ble_disconnect();
         set_toast("BLE Disconnected");
         break;
-    case CONFIRM_SAVE_BANK:
-        if (seq_store_save_bank(ui.bank_sel) == 0) set_toast_num("Saved Bank ", (unsigned)ui.bank_sel + 1U);
-        else set_toast("Flash Write Err");
+    case CONFIRM_SAVE_BANK: {
+        int r = seq_store_save_bank(ui.bank_sel);
+        if (r == 0) {
+            set_toast_num("Saved Bank ", (unsigned)ui.bank_sel + 1U);
+        } else if (r == -1) {
+            set_toast_num("NoFlash KB=", seq_store_flash_kb());
+        } else {
+            char m[26] = "Err ";
+            seq_fmt_s(m + 4, r);
+            strcat(m, " rc=");
+            seq_fmt_s(m + strlen(m), seq_store_last_rc());
+            set_toast(m);
+        }
         break;
+    }
     case CONFIRM_LOAD_BANK:
         if (seq_store_load_bank(ui.bank_sel) == 0) set_toast_num("Loaded Bank ", (unsigned)ui.bank_sel + 1U);
         else set_toast("Bank Empty/Bad");

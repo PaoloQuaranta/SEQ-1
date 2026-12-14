@@ -244,7 +244,7 @@ SZ_FN void seq_fx_param_value(const seq_fx_slot_t *s, uint8_t idx, char *buf, un
     }
 }
 
-void seq_aux_set_op(seq_aux_step_t *st, uint8_t op)
+SZ_FN void seq_aux_set_op(seq_aux_step_t *st, uint8_t op)
 {
     st->op = op;
     st->flags = 0;
@@ -309,7 +309,7 @@ static const int8_t sine32[32] = {
     -64, -62, -59, -53, -45, -35, -24, -12
 };
 
-int8_t seq_lfo_eval_wave(uint8_t wave, uint16_t phase, int8_t sh_val, int8_t prev_sh)
+SZ_FN int8_t seq_lfo_eval_wave(uint8_t wave, uint16_t phase, int8_t sh_val, int8_t prev_sh)
 {
     uint8_t p8 = (uint8_t)(phase >> 8);
     switch (wave) {
@@ -337,7 +337,7 @@ int8_t seq_lfo_eval_wave(uint8_t wave, uint16_t phase, int8_t sh_val, int8_t pre
     }
 }
 
-void seq_fx_reset_lfos(void)
+SZ_FN void seq_fx_reset_lfos(void)
 {
     for (uint8_t t = 0; t < SEQ_TRACKS; ++t) {
         for (uint8_t l = 0; l < SEQ_LFO_COUNT; ++l) {

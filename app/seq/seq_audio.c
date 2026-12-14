@@ -326,7 +326,8 @@ FM1_AUDIO_CODE void seq_audio_render(int32_t *output, unsigned frames)
     }
 
     if (dac_mode == SEQ_DAC_OFF) {
-        for (unsigned i = 0; i < frames * 2U; ++i) output[i] = 0;
+        volatile int32_t *vo = output;
+        for (unsigned i = 0; i < frames * 2U; ++i) vo[i] = 0;
         return;
     }
 

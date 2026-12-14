@@ -240,7 +240,7 @@ static void send_note_off_raw(uint8_t track, uint8_t ch, uint8_t note, uint8_t p
     if (audition) seq_audio_note_off(track, note);
 }
 
-static void send_note_on_managed(uint8_t track, uint8_t ch, uint8_t note, uint8_t vel,
+static SZ_FN void send_note_on_managed(uint8_t track, uint8_t ch, uint8_t note, uint8_t vel,
                                  uint8_t ports, uint8_t audition, uint16_t gate_ticks, uint8_t tie)
 {
     if (note > 127U) note = 127U;
@@ -327,7 +327,7 @@ static void release_all_notes(uint8_t send_cc123)
     seq_audio_panic();
 }
 
-static void init_empty_pattern(seq_pattern_t *p, uint8_t default_note)
+static SZ_FN void init_empty_pattern(seq_pattern_t *p, uint8_t default_note)
 {
     memset(p, 0, sizeof *p);
     for (uint8_t l = 0; l < SEQ_LANE_COUNT; ++l) {
@@ -687,7 +687,7 @@ void seq_core_clear_track(uint8_t track)
     reset_track_runtime(track);
 }
 
-void seq_core_clear_lane(uint8_t track, uint8_t lane)
+SZ_FN void seq_core_clear_lane(uint8_t track, uint8_t lane)
 {
     if (track >= SEQ_TRACKS || lane >= SEQ_LANE_COUNT) return;
     seq_pattern_t *p = seq_track_pat(track);
@@ -726,7 +726,7 @@ void seq_core_clear_lane(uint8_t track, uint8_t lane)
     }
 }
 
-void seq_core_copy_pattern(uint8_t src_t, uint8_t src_p, uint8_t dst_t, uint8_t dst_p)
+SZ_FN void seq_core_copy_pattern(uint8_t src_t, uint8_t src_p, uint8_t dst_t, uint8_t dst_p)
 {
     if (src_t >= SEQ_TRACKS || dst_t >= SEQ_TRACKS) return;
     if (src_p >= SEQ_PATTERNS || dst_p >= SEQ_PATTERNS) return;
@@ -810,7 +810,7 @@ SZ_FN void seq_core_transform_pattern(uint8_t track, uint8_t op)
     }
 }
 
-void seq_core_song_clear(void)
+SZ_FN void seq_core_song_clear(void)
 {
     memset(seq.song, 0, sizeof seq.song);
     for (uint8_t i = 0; i < SEQ_SONG_ROWS; ++i) {
@@ -821,7 +821,7 @@ void seq_core_song_clear(void)
     seq.song_transpose = 0;
 }
 
-void seq_core_song_apply_row(uint8_t row)
+SZ_FN void seq_core_song_apply_row(uint8_t row)
 {
     if (row >= SEQ_SONG_ROWS) row = 0;
     seq.song_row = row;
@@ -838,7 +838,7 @@ void seq_core_song_apply_row(uint8_t row)
     }
 }
 
-void seq_core_start(uint8_t reset_pos)
+SZ_FN void seq_core_start(uint8_t reset_pos)
 {
     if (reset_pos) {
         seq.total_ticks = 0;
@@ -859,7 +859,7 @@ void seq_core_start(uint8_t reset_pos)
     }
 }
 
-void seq_core_stop(void)
+SZ_FN void seq_core_stop(void)
 {
     if (seq.playing && seq.midi_clock_out && seq.clock_src == SEQ_CLK_INT) {
         uint8_t rt = 0xFCU;
@@ -887,7 +887,7 @@ void seq_core_panic(void)
     release_all_notes(1U);
 }
 
-void seq_core_tap_tempo(uint32_t now_ms)
+SZ_FN void seq_core_tap_tempo(uint32_t now_ms)
 {
     if (tap_last_ms && (now_ms - tap_last_ms) > 150U && (now_ms - tap_last_ms) < 2500U) {
         uint32_t dt = now_ms - tap_last_ms;
@@ -923,7 +923,7 @@ SZ_FN void seq_core_select_scene(uint8_t scene_idx)
     }
 }
 
-void seq_core_store_scene(uint8_t scene_idx)
+SZ_FN void seq_core_store_scene(uint8_t scene_idx)
 {
     if (scene_idx >= SEQ_SCENES) return;
     seq_scene_t *sc = &seq.scenes[scene_idx];
@@ -1020,7 +1020,7 @@ SZ_FN void seq_core_midi_in(unsigned source, const uint8_t *msg, size_t len)
     }
 }
 
-static uint8_t advance_lane(seq_lane_rt_t *rt, const seq_lane_hdr_t *h)
+static SZ_FN uint8_t advance_lane(seq_lane_rt_t *rt, const seq_lane_hdr_t *h)
 {
     uint8_t len = h->length;
     if (len < 1U) len = 1U;
@@ -1080,7 +1080,7 @@ static uint8_t advance_lane(seq_lane_rt_t *rt, const seq_lane_hdr_t *h)
     return 1U;
 }
 
-static void schedule_pending_trig(uint8_t track, uint8_t note, uint8_t vel,
+static SZ_FN void schedule_pending_trig(uint8_t track, uint8_t note, uint8_t vel,
                                   uint8_t chord_inv, uint8_t gate_ticks,
                                   uint16_t delay_ticks, uint8_t from_fx)
 {
@@ -1115,7 +1115,7 @@ void seq_core_send_aftertouch(uint8_t track, uint8_t val)
     midi_tx_ports(tr->out_ports & 3U, at, 2U);
 }
 
-void seq_core_emit_single_note(uint8_t track, uint8_t note, uint8_t vel,
+SZ_FN void seq_core_emit_single_note(uint8_t track, uint8_t note, uint8_t vel,
                                uint8_t gate_ticks, uint8_t tie, uint8_t accent)
 {
     if (track >= SEQ_TRACKS) return;
@@ -1152,7 +1152,7 @@ void seq_core_schedule_fx_note(uint8_t track, uint8_t note, uint8_t vel,
     schedule_pending_trig(track, note, vel, 0, gate_ticks, delay_ticks, 1U);
 }
 
-static void tick_track_table(uint8_t t)
+static SZ_FN void tick_track_table(uint8_t t)
 {
     seq_track_t *tr = &seq.tracks[t];
     seq_table_rt_t *rt = &tr->tbl_rt;

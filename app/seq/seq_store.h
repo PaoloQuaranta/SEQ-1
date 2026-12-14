@@ -20,5 +20,7 @@ int seq_store_save_globals(void);
 int seq_store_save_bank(uint8_t bank);
 int seq_store_load_bank(uint8_t bank);
 int seq_store_erase_bank(uint8_t bank);
+int seq_store_last_rc(void);
+uint32_t seq_store_flash_kb(void);
 
 #endif /* SEQ_STORE_H */

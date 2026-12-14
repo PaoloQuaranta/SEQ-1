@@ -65,11 +65,18 @@ typedef struct {
     uint8_t  song_mode;
     uint8_t  pad;
     seq_track_meta_t trk[SEQ_TRACKS];
+    uint8_t  align_pad[4]; /* Pad 156 -> 160 B so payload starts 32-byte cache-line aligned! */
 } seq_bank_hdr_t;
+
+_Static_assert((sizeof(seq_bank_hdr_t) & 31U) == 0U, "seq_bank_hdr_t must be 32-byte aligned for JieLi icache_flush");
 
 static uint16_t bank_used_mask = 0;
 static uint32_t glb_seq_num = 0;
 static uint8_t  glb_active_slot = 0;
+static int      last_flash_rc = 0;
+
+int seq_store_last_rc(void) { return last_flash_rc; }
+uint32_t seq_store_flash_kb(void) { return fm1_flash_size() >> 10; }
 
 static SZ_FN uint32_t crc32_update(uint32_t crc, const void *data, size_t len)
 {
@@ -125,7 +132,8 @@ static SZ_FN void rlew_flush(rle_writer_t *w)
 {
     if (w->err || w->buf_len == 0U) return;
     if (w->flash_off + w->buf_len > w->flash_end) { w->err = -4; return; }
-    if (fm1_flash_write(w->flash_off, w->buf, w->buf_len) != FM1_FLASH_OK) { w->err = -3; return; }
+    int rc = fm1_flash_write(w->flash_off, w->buf, w->buf_len);
+    if (rc != FM1_FLASH_OK) { last_flash_rc = rc; w->err = -3; return; }
     w->crc = crc32_update(w->crc, w->buf, w->buf_len);
     w->flash_off += w->buf_len;
     w->comp_bytes += w->buf_len;
@@ -337,11 +345,15 @@ uint8_t seq_store_bank_used(uint8_t bank)
 
 SZ_FN int seq_store_save_bank(uint8_t bank)
 {
+    last_flash_rc = 0;
     if (!flash_ready_for_bank(bank)) return -1;
+    seq_core_stop();
 
     uint32_t base = bank_offset(bank);
     for (uint8_t s = 0; s < BANK_SECTORS; ++s) {
-        if (fm1_flash_erase(base + (uint32_t)s * FM1_FLASH_SECTOR_BYTES) != FM1_FLASH_OK) {
+        int rc = fm1_flash_erase(base + (uint32_t)s * FM1_FLASH_SECTOR_BYTES);
+        if (rc != FM1_FLASH_OK) {
+            last_flash_rc = rc;
             return -2;
         }
     }
@@ -395,7 +407,8 @@ SZ_FN int seq_store_save_bank(uint8_t bank)
         hdr.trk[t].scale_lock = seq.tracks[t].scale_lock;
     }
 
-    if (fm1_flash_write(base, &hdr, sizeof hdr) != FM1_FLASH_OK) return -3;
+    int hrc = fm1_flash_write(base, &hdr, sizeof hdr);
+    if (hrc != FM1_FLASH_OK) { last_flash_rc = hrc; return -5; }
 
     seq.active_bank = bank;
     bank_used_mask |= (uint16_t)(1U << bank);
