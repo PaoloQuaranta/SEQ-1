@@ -134,6 +134,7 @@ static struct {
     char     confirm_title[28];
     char     confirm_sub[34];
     uint8_t  dirty;
+    uint8_t  flush_band;
     uint8_t  held_step;
     uint8_t  held_step_edited;
     uint8_t  sel_used;
@@ -2080,16 +2081,42 @@ UI_FN void render_band(void)
     }
 }
 
-UI_FN void screen_flush_full(void)
+UI_FN void screen_flush_step(void)
 {
+#ifdef FM1_HOST_TEST
+    if (ui.flush_band >= BAND_COUNT) return;
     for (unsigned b = 0; b < BAND_COUNT; ++b) {
-        while (fm1_screen_pending() > 0) {}
         band_top = b * BAND_ROWS;
         render_band();
         (void)fm1_screen_submit(0, band_top, FM1_SCREEN_WIDTH, BAND_ROWS,
                                 band_buf, FM1_SCREEN_WIDTH * BAND_ROWS);
     }
-    while (fm1_screen_pending() > 0) {}
+    ui.flush_band = BAND_COUNT;
+#else
+    if (ui.flush_band >= BAND_COUNT) return;
+    int pend = fm1_screen_pending();
+    if (pend > 0) { fm1_control_request(); return; }
+    band_top = (unsigned)ui.flush_band * BAND_ROWS;
+    render_band();
+    if (fm1_screen_submit(0, band_top, FM1_SCREEN_WIDTH, BAND_ROWS,
+                          band_buf, FM1_SCREEN_WIDTH * BAND_ROWS) == 0) {
+        ui.flush_band++;
+    }
+    if (ui.flush_band < BAND_COUNT) fm1_control_request();
+#endif
+}
+
+UI_FN void screen_flush_full(void)
+{
+    ui.flush_band = 0;
+#ifdef FM1_HOST_TEST
+    screen_flush_step();
+#else
+    while (ui.flush_band < BAND_COUNT) {
+        while (fm1_screen_pending() > 0) {}
+        screen_flush_step();
+    }
+#endif
 }
 
 /* ======================== 41-LED PANEL DRIVER ======================== */
@@ -2100,7 +2127,7 @@ UI_FN void update_leds(void)
     memset(next, 0, sizeof next);
 
     static const uint8_t mode_btn[MODE_COUNT] = {
-        BTN_HOME, BTN_SEQ, BTN_EDIT, BTN_ARP, BTN_FX, BTN_ENV, BTN_LFO, BTN_GLO, BTN_SAVE
+        BTN_HOME, BTN_SEQ, BTN_EDIT, BTN_ARP, BTN_FX, BTN_ENV, BTN_LFO, BTN_GLO, BTN_SAVE, BTN_SEL
     };
     next[mode_btn[ui.mode]] = 1U;
 
@@ -3170,16 +3197,18 @@ UI_PUB void seq_ui_control(void)
     update_leds();
 
     uint32_t now = fm1_millis();
-    uint8_t animated = seq.playing || ui.mode == MODE_LFO || (ui.mode == MODE_GLO && ui.subpage[MODE_GLO] >= 1U);
-    if (ui.dirty || (animated && (now - ui.last_frame_ms >= 33U)) ||
-        (ui.toast[0] && (int32_t)(ui.toast_until_ms - now) <= 0)) {
+    uint8_t animated = seq.playing || ui.mode == MODE_LFO;
+    if (ui.flush_band >= BAND_COUNT &&
+        (ui.dirty || (animated && (now - ui.last_frame_ms >= 33U)) ||
+         (ui.toast[0] && (int32_t)(ui.toast_until_ms - now) <= 0))) {
         if (ui.toast[0] && (int32_t)(ui.toast_until_ms - now) <= 0) ui.toast[0] = '\0';
         for (uint8_t t = 0; t < SEQ_TRACKS; ++t) {
             if (seq.tracks[t].activity > 0U) seq.tracks[t].activity--;
         }
         ui.anim_frame++;
-        screen_flush_full();
+        ui.flush_band = 0;
         ui.last_frame_ms = now;
         ui.dirty = 0;
     }
+    screen_flush_step();
 }
