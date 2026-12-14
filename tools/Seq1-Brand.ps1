@@ -1,5 +1,5 @@
 ﻿# SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception
-# In-memory SEQ-1 v0.2.0 branding, WebMIDI Out, Projects & Patterns (.seq1/.seq1bank),
+# In-memory SEQ-1 branding, WebMIDI Out, Projects & Patterns (.seq1/.seq1bank),
 # localized Windows OTA fix, and SEQ-1 interactive manual.
 # Keeps sdk/ 100% unmodified on disk so upstream SHA-256 checks always pass.
 
@@ -8,7 +8,7 @@ function Apply-Seq1Branding {
         [string]$Web,
         [hashtable]$Replacements,
         [switch]$IsPackage,
-        [string]$Version = 'v0.2.0'
+        [string]$Version = 'v0.2.1'
     )
 
     # 1) Localized Windows OTA loader port + reconnect fix
@@ -71,7 +71,7 @@ function Apply-Seq1Branding {
 <aside class="preset-home seq1-sidebar" aria-label="SEQ-1 Navigation & Quick Reference">
 <div class="preset-home-head">
   <small>M-VAVE FM-1 FIRMWARE</small>
-  <strong>SEQ-1 v0.2.0</strong>
+  <strong>SEQ-1 v0.2.1</strong>
   <span>16 Tracks · 6 Engines · 14 MIDI FX</span>
 </div>
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:14px">
@@ -184,7 +184,7 @@ function Apply-Seq1Branding {
 <section id="tab-manual" role="tabpanel" aria-labelledby="mode-manual" tabindex="0" hidden>
 <div class="manual-heading">
   <div>
-    <h2>SEQ-1 v0.2.0 Manual</h2>
+    <h2>SEQ-1 v0.2.1 Manual</h2>
     <p>16-Track Compositional &amp; Performative MIDI Sequencer for the M-VAVE FM-1 · by Paolo Quaranta (<a href="https://webarmonium.net" target="_blank" rel="noopener">webarmonium.net</a>)</p>
   </div>
 </div>
@@ -640,7 +640,7 @@ function Apply-Seq1Branding {
         await hwList(false);
         hwBtnConn.textContent = 'Reconnect';
       } catch (e) {
-        setHwStatus('No response from FM-1 (' + e.message + '). Make sure the latest SEQ-1 v0.2.0 build is flashed via Flash & Update, and close any DAW using USB-MIDI.', 0);
+        setHwStatus('No response from FM-1 (' + e.message + '). Make sure the latest SEQ-1 v0.2.1 build is flashed via Flash & Update, and close any DAW using USB-MIDI.', 0);
       }
       setHwBusy(false);
     };
@@ -684,7 +684,7 @@ function Apply-Seq1Branding {
         const { img } = await hwReadBank(idx, 'Backup All (' + (k + 1) + '/' + usedIdx.length + ') Bank ' + (idx + 1));
         archive.set(img, BANK_BASE + idx * BANK_STRIDE);
       }
-      downloadBlob(archive, 'SEQ-1_v0.2.0_HW_AllBanks.seq1bank');
+      downloadBlob(archive, 'SEQ-1_v0.2.1_HW_AllBanks.seq1bank');
       setHwStatus('Backed up all ' + usedIdx.length + ' saved banks from FM-1 (.seq1bank, CRC32 verified)!', 100);
     } catch (e) { setHwStatus('Backup All error: ' + e.message, 0); }
     setHwBusy(false);
@@ -833,7 +833,7 @@ function Apply-Seq1Branding {
   if (btnRef) btnRef.onclick = () => { renderBanks(); msg.textContent = 'Refreshed 16 Flash banks from browser storage.'; };
   const btnBak = document.getElementById('seq1-lib-backup-all');
   if (btnBak) btnBak.onclick = () => {
-    downloadBlob(readFlash(), 'SEQ-1_v0.2.0_AllBanks.seq1bank');
+    downloadBlob(readFlash(), 'SEQ-1_v0.2.1_AllBanks.seq1bank');
     msg.textContent = 'Downloaded full 16-bank backup (.seq1bank, 524 KiB).';
   };
   const btnRes = document.getElementById('seq1-lib-restore-all');

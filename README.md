@@ -1,14 +1,16 @@
-# SEQ-1 (v0.2.0) — Compositional & Performative MIDI Sequencer for M-VAVE FM-1
+# SEQ-1 (v0.2.1) — Compositional & Performative MIDI Sequencer for M-VAVE FM-1
 
-**SEQ-1** is an open-source alternative firmware for the **M-VAVE FM-1** pocket synthesizer, built on the official `m-vave/fm1_open` V14 SDK.
+**SEQ-1** is an open-source alternative firmware for the **M-VAVE FM-1** pocket synthesizer, built on the official `m-vave/fm1_open` V14 SDK (firmware identity: `FM-1_8530100`).
 
 By replacing the internal groovebox synthesizers with a dedicated MIDI sequencing engine (keeping only a tiny zero-footprint audition tone + metronome / analog clock sync), SEQ-1 transforms the FM-1 into a **16-track polymetric, generative, and performative hardware MIDI sequencer** inspired by boutique studio sequencers (Cirklon, OXI One, Squarp Hapax, Torso T1, Dirtywave M8, Five12 Numerology) — running on a 240×240 TFT display over **USB-MIDI**, **BLE-MIDI**, and **TRS DIN MIDI**.
 
 > **Try it & Flash directly in Chrome / Edge:** [**SEQ-1 Web Workbench**](https://paoloquaranta.github.io/SEQ-1/) (Browser Simulator + 1-Click USB-MIDI Flasher + Hardware Bank Backup & Restore)
 >
-> **Downloads & Offline Builds:** [**GitHub Releases (`v0.2.0`)**](https://github.com/PaoloQuaranta/SEQ-1/releases)
+> **Downloads & Offline Builds:** [**GitHub Releases (`v0.2.1`)**](https://github.com/PaoloQuaranta/SEQ-1/releases)
 >
-> **Status:** `v0.2.0` — Hardware-verified on physical M-VAVE FM-1 (both `P25Q80H` and newer `UC25HQ80` flash revisions) over **USB-MIDI** (Ableton Live 12) and **BLE-MIDI** (iPad / AUM), including 16-bank Flash Save/Load and direct SysEx Backup/Restore.
+> **Status:** `v0.2.1` — Hardware-verified on physical M-VAVE FM-1 (both `P25Q80H` and newer `UC25HQ80` flash revisions) over **USB-MIDI** (Ableton Live 12) and **BLE-MIDI** (iPad / AUM), including 16-bank Flash Save/Load and direct SysEx Backup/Restore.
+>
+> **Flash Compatibility Note:** SEQ-1 dedicates the FM-1 User Flash to its own 16 RLE-compressed project banks (`.seq1` / `.seq1bank`) and **does not read stock V15 or other third-party firmwares' projects or samples**. Back up your existing projects before flashing; you can always return to stock V15 or install any other firmware afterwards via the built-in update loader.
 
 ---
 
@@ -106,7 +108,7 @@ SEQ-1 uses the official **FM1 Open V14 USB-MIDI Web Updater** (it does **not** u
 
 1. **Close all DAWs and MIDI apps** (e.g., Ableton Live, M-Flasher) — on Windows, `USB-Midi` is single-client exclusive.
 2. Power on the FM-1 normally and connect via USB.
-3. Open the [**SEQ-1 Web Workbench**](https://paoloquaranta.github.io/SEQ-1/) in **Chrome** or **Edge** (or download the offline `SEQ-1_v0.2.0_Workbench.html` from [Releases](https://github.com/PaoloQuaranta/SEQ-1/releases)).
+3. Open the [**SEQ-1 Web Workbench**](https://paoloquaranta.github.io/SEQ-1/) in **Chrome** or **Edge** (or download the offline `SEQ-1_v0.2.1_Workbench.html` from [Releases](https://github.com/PaoloQuaranta/SEQ-1/releases)).
 4. Go to **Device update**, click **Connect device** (allow WebMIDI SysEx permission), tick the backup checkbox, and click **Start update**.
    - *Note:* If migrating from stock V15 or another third-party firmware, expand **Recovery & force update** if prompted.
    - To return to stock firmware at any time, use the built-in **Original V15** recovery option in the same workbench page.
@@ -132,15 +134,15 @@ Outputs `build/preview/index.html` (auto-downloads WASI SDK 27 to `build/tools/`
 Install [JieLi Windows toolchain 2.5.3](https://jl-update.oss-cn-shenzhen.aliyuncs.com/2.5.3.exe) and run:
 ```powershell
 # Full branded release (firmware .fwsc + SEQ-1 Web Workbench HTML + SHA256SUMS.txt)
-.\tools\Build-Release.ps1 -Version 0.2.0 -Toolchain 'D:\FM1\build\tools\pi32'
+.\tools\Build-Release.ps1 -Version v0.2.1 -Toolchain 'D:\FM1\build\tools\pi32'
 
 # Or firmware + .fwsc package only
 .\sdk\Build.ps1 -FirmwareOnly -Toolchain 'D:\FM1\build\tools\pi32'
 ```
 
 Outputs in `build/release/`:
-- `SEQ-1_v0.2.0.fwsc` — packaged PI32v2 firmware image (`~452.5 KiB` app image, passes all SRAM/BLE/USB SDK checks)
-- `index.html` & `SEQ-1_v0.2.0_Workbench.html` — self-contained SEQ-1 Web Workbench (browser simulator, USB-MIDI flasher with V15 recovery, and hardware SysEx backup/restore)
+- `SEQ-1_v0.2.1.fwsc` — packaged PI32v2 firmware image (`~452.5 KiB` app image, identity `FM-1_8530100`, passes all SRAM/BLE/USB SDK checks)
+- `index.html` & `SEQ-1_v0.2.1_Workbench.html` — self-contained SEQ-1 Web Workbench (browser simulator, USB-MIDI flasher with V15 recovery, and hardware SysEx backup/restore)
 - `SHA256SUMS.txt` — release artifact checksums
 
 ---
