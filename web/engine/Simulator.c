@@ -7,6 +7,8 @@
 #include "fm1_engine_control.h"
 #include "audio_output.h"
 #include "fm1_audio_io.h"
+#include "seq/seq_audio.h"
+#include "seq/seq_core.h"
 #include <string.h>
 #include <stdlib.h>
 
@@ -151,7 +153,7 @@ const uint8_t *fm1_flash_map(uint32_t at, size_t bytes)
 int fm1_flash_invalidate(uint32_t at, size_t bytes)
 { return at <= sizeof flash && bytes <= sizeof flash - at ? 0 : FM1_FLASH_INVALID; }
 /* Optional test capture; the ordinary offline workbench has no live outputs. */
-static struct { uint8_t port, bytes, data[128]; } midi_capture[64];
+static struct { uint8_t port, bytes, data[16]; } midi_capture[256];
 static unsigned capture_read, capture_write, capture_on, midi_ready = 6, midi_busy;
 static unsigned midi_source = FM1_MIDI_USB;
 unsigned fm1_midi_output_ports(void) { return 6; }
@@ -161,9 +163,10 @@ unsigned fm1_midi_input_source(void) { return midi_source; }
 int fm1_midi_send_port(unsigned port, const uint8_t *data, size_t bytes)
 {
     if (port >= 3 || !(midi_ready & (1U << port)) || !data || !bytes || bytes > 128) return -1;
-    if ((midi_busy & (1U << port)) || (capture_on && capture_write - capture_read == 64)) return -2;
-    if (capture_on) {
-        unsigned at = capture_write++ & 63U;
+    if (midi_busy & (1U << port)) return -2;
+    if (capture_on && bytes <= 16U) {
+        if (capture_write - capture_read >= 256U) capture_read = capture_write - 255U;
+        unsigned at = capture_write++ & 255U;
         midi_capture[at].port = (uint8_t)port; midi_capture[at].bytes = (uint8_t)bytes;
         memcpy(midi_capture[at].data, data, bytes);
     }
@@ -184,7 +187,7 @@ EXPORT("sim_midi_ports") void sim_midi_ports(unsigned ready, unsigned busy)
 EXPORT("sim_midi_output") unsigned sim_midi_output(void)
 {
     if (capture_read == capture_write) return 0;
-    unsigned at = capture_read++ & 63U, n = midi_capture[at].bytes;
+    unsigned at = capture_read++ & 255U, n = midi_capture[at].bytes;
     memcpy(file_buffer, midi_capture[at].data, n);
     return n | (unsigned)midi_capture[at].port << 8;
 }
@@ -223,7 +226,7 @@ EXPORT("sim_boot") void sim_boot(unsigned clear)
     }
     memset(&controls, 0, sizeof controls); controls.battery = 900; controls.knob = 1023;
     memset(leds, 0, sizeof leds); memset(previous, 0, sizeof previous);
-    capture_read = capture_write = capture_on = midi_busy = 0; midi_ready = 6; midi_source = FM1_MIDI_USB;
+    capture_read = capture_write = midi_busy = 0; capture_on = 1; midi_ready = 6; midi_source = FM1_MIDI_USB;
     now_ms = 0; frames = 0; gate = midi_read = midi_write = midi_reset = 0;
     fm1_output_reset();
     radio_features = FM1_BT_AUDIO | FM1_BT_MIDI;
@@ -263,7 +266,8 @@ EXPORT("sim_clear") void sim_clear(void)
 EXPORT("sim_panic") void sim_panic(void)
 {
     sim_release(); midi_read = midi_write = midi_reset = 0;
-    const uint8_t reset = 255; send(&reset, 1); memset(previous, 0, sizeof previous);
+    seq_core_panic();
+    memset(previous, 0, sizeof previous);
 }
 static void tap(unsigned button) { sim_control(0, button, 1); sim_control(0, button, 0); }
 EXPORT("sim_tap_tempo") void sim_tap_tempo(void)
@@ -358,11 +362,11 @@ EXPORT("sim_render") const float *sim_render(void)
     while (midi_read != midi_write) {
         send(midi[midi_read].data, midi[midi_read].count); midi_read = (midi_read + 1) % MIDI_QUEUE;
     }
-    (void)fm1_engine_render(previous, FM1_BLOCK_FRAMES);
+    seq_audio_render(previous, FM1_BLOCK_FRAMES);
     fm1_output_mix(previous);
-    frames += FM1_BLOCK_FRAMES; uint32_t next = (uint32_t)(frames * 1000U / 44100U);
-    unsigned poll = now_ms / 10U != next / 10U; now_ms = next;
-    if (poll) { fm1_web_tick(); fm1_web_control(); }
+    frames += FM1_BLOCK_FRAMES;
+    now_ms = (uint32_t)(frames * 1000ULL / 44100ULL);
+    fm1_web_control();
     return output;
 }
 EXPORT("sim_state") const uint8_t *sim_state(void)

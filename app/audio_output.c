@@ -19,7 +19,7 @@ static inline __attribute__((always_inline)) int32_t limit(int64_t value)
 FM1_AUDIO_CODE void fm1_output_mix(int32_t *output)
 {
     if (!output) return;
-    unsigned target = fm1_engine_output_level();
+    unsigned target = 127U; /* SEQ-1 owns audition & analog sync output scaling */
     if (target > 127U) target = 127U;
     int delta = (int)target - (int)output_gain;
     output_gain = (unsigned)((int)output_gain + (delta > 8 ? 8 : delta < -8 ? -8 : delta));

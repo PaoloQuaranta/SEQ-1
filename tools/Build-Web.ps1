@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception
+﻿# SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception
 [CmdletBinding()]
 param(
     [string]$WasiSdk = $env:FM1_WASI_SDK,
@@ -133,6 +133,64 @@ $replacements = @{
     '/*FM1_SCRIPT*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/WebUpdate.js'))
     '/*FM1_SIM_SCRIPT*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/Simulator.js'))
     '/*FM1_SAMPLE_SCRIPT*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/Samples.js'))
+}
+# SEQ-1 LocalPreview enhancements (applied in-memory so sdk/ stays 100% untouched):
+# Drain outgoing MIDI from WASM core and bridge it to Web MIDI Output + live monitor.
+if ($LocalPreview) {
+    $simJs = $replacements['/*FM1_SIM_SCRIPT*/']
+    $midiDrain = 'const midiOut=[];for(let i=0;i<64;i++){const r=c.sim_midi_output();if(!r)break;const len=r&255,port=r>>8;if(port===1&&len>0&&len<=16)midiOut.push(Array.from(new Uint8Array(c.memory.buffer,c.sim_file(),len)));}if(midiOut.length)message.midiOut=midiOut;return message;'
+    $simJs = $simJs.Replace('return message;', $midiDrain)
+    $midiHook = 'function receive(message) { if(message.midiOut&&globalThis.SEQ1MidiOut)globalThis.SEQ1MidiOut(message.midiOut);'
+    $simJs = $simJs.Replace('function receive(message) {', $midiHook)
+    $replacements['/*FM1_SIM_SCRIPT*/'] = $simJs
+    $web = $web.Replace('<title>FM1 工作台</title>', '<title>SEQ-1 · FM-1 MIDI Sequencer Preview</title>')
+    $web = $web.Replace('image-rendering:pixelated;', 'image-rendering:auto;')
+    $web = $web.Replace('POLYPHONIC SYNTHESIZER', 'SEQ-1 · POLYMETRIC MIDI SEQUENCER')
+    $web = $web.Replace('8 TRACKS / 64 STEPS</span><span>6 ENGINES', '8 POLYMETRIC TRACKS</span><span>96 PPQN · USB/BLE/SYNC')
+    $midiUi = @'
+<div id="seq1-midi-bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;padding:8px 12px;border:1px solid #355046;border-radius:8px;background:#14211e;font-size:12px">
+<strong style="color:#a9efd7">SEQ-1 WEB MIDI OUT</strong>
+<button id="seq1-midi-connect" style="margin:0;padding:5px 10px;font-size:11px">Enable Web MIDI Out</button>
+<select id="seq1-midi-select" style="display:none;padding:4px 8px;font-size:11px"></select>
+<span id="seq1-midi-log" style="font-family:Consolas,monospace;color:#8bb6a6;margin-left:auto">MIDI TX: ready</span>
+</div>
+<script>
+(()=>{
+  let outPort=null,txCount=0;
+  const btn=document.getElementById('seq1-midi-connect');
+  const sel=document.getElementById('seq1-midi-select');
+  const log=document.getElementById('seq1-midi-log');
+  globalThis.SEQ1MidiOut=list=>{
+    for(const bytes of list){
+      if(outPort){try{outPort.send(bytes);}catch(_){}}
+      if(bytes[0]<0xF8){
+        txCount++;
+        log.textContent='TX #'+txCount+': '+bytes.map(b=>b.toString(16).toUpperCase().padStart(2,'0')).join(' ');
+      }
+    }
+  };
+  btn.onclick=async()=>{
+    if(!navigator.requestMIDIAccess){log.textContent='Web MIDI unavailable (use Chrome/Edge)';return;}
+    try{
+      const access=await navigator.requestMIDIAccess();
+      const refresh=()=>{
+        const outs=Array.from(access.outputs.values());
+        sel.replaceChildren();
+        const none=document.createElement('option');none.value='';none.textContent='(Select MIDI Out port...)';sel.append(none);
+        outs.forEach(o=>{const op=document.createElement('option');op.value=o.id;op.textContent=o.name;sel.append(op);});
+        sel.style.display='inline-block';
+        if(outs.length&&!outPort){sel.value=outs[0].id;outPort=outs[0];log.textContent='Connected: '+outPort.name;}
+      };
+      refresh();
+      access.onstatechange=refresh;
+      sel.onchange=()=>{outPort=access.outputs.get(sel.value)||null;log.textContent=outPort?('Connected: '+outPort.name):'Disconnected';};
+      btn.textContent='Refresh MIDI Ports';
+    }catch(e){log.textContent='MIDI denied: '+e.message;}
+  };
+})();
+</script>
+'@
+    $web = $web.Replace('<div class="device-scroll"', $midiUi + '<div class="device-scroll"')
 }
 foreach ($file in @('THIRD_PARTY.md','LICENSE.md')) {
     $notice = [IO.File]::ReadAllText((Join-Path $root $file))
