@@ -34,7 +34,7 @@ static const char *const dac_mode_names[SEQ_DAC_MODE_COUNT] = {
 };
 
 static const char *const pot_mode_names[SEQ_POT_MODE_COUNT] = {
-    "Volume", "Swing", "Gate", "Prob."
+    "BPM/Vol", "Swing", "Gate", "Prob."
 };
 
 static const char *const clk_src_names[SEQ_CLK_SRC_COUNT] = {
@@ -409,38 +409,12 @@ SZ_FN void seq_core_init(void)
     static const uint8_t default_ch[SEQ_TRACKS] = {
         0, 1, 2, 9, 4, 5, 6, 7, 8, 3, 10, 11, 12, 13, 14, 15
     };
-    static const uint8_t default_note[SEQ_TRACKS] = {
-        38, 62, 69, 36, 62, 60, 62, 60, 48, 60, 60, 60, 60, 60, 60, 60
-    };
-
-    seq.energy.level = 60U;
-    seq.energy.live_level = 60U;
-    seq.energy.curve = 0U; /* Manual by default */
-    seq.energy.bars = 1U;  /* 8 bars */
-    seq.energy.macro_cc = 0U;
-    seq.energy.follow_mask = 0xFFFFU;
-    seq.energy.last_cc = 255U;
-    seq.groove.template_id = 0U;
-    seq.groove.amount = 60U;
-    seq.groove.reset_bars = 0U; /* Free polymetry */
-    seq.groove.fill_active = 0U;
-
     for (uint8_t t = 0; t < SEQ_TRACKS; ++t) {
-        seq_track_t *tr = &seq.tracks[t];
-        tr->channel = default_ch[t];
-        tr->out_ports = 7U; /* USB + BLE + Audition */
-        tr->active_pat = 0;
-        tr->queued_pat = 255U;
-        tr->scale_lock = (t < 3U) ? 1U : 0U;
-        tr->last_vel = 100U;
-        for (uint8_t p = 0; p < SEQ_PATTERNS; ++p) {
-            init_empty_pattern(&tr->pat[p], default_note[t]);
-        }
-        reset_track_runtime(t);
+        seq.tracks[t].channel = default_ch[t];
+        seq.tracks[t].out_ports = 7U; /* USB + BLE + Audition */
     }
 
     seq_fx_init_tables();
-    seq_tonnetz_init();
     seq_core_load_demo();
     seq_store_boot_load();
     seq_core_sync_audio_cfg();

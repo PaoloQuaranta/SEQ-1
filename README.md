@@ -80,6 +80,12 @@ Pressing an active mode button cycles through its subpages. White keys never dup
 | **`GLO`** | **System, Clock, MIDI Ports & BLE Radio** | — | — |
 | **`SAVE`** | **16 Flash Banks & Utilities** (`Save / Load / Copy / Demo / Init / ClrTrk / ClrLn / Erase`) | — | — |
 
+### Fixed Left-Encoder Triad & Master Knob
+- **`ALGO`:** **Always** selects the active **Track (`1–16`)** on every page (zero exceptions).
+- **`PRESETS`:** **Always** switches the global **Scene (`1–16`)** from any page (`SEL + PRESETS` switches the current track's **Pattern `A–D`**).
+- **`SELECT`:** **Always** selects the active multi-item element inside the current page (Pattern `A–D` on `HOME`, Song row, `SEQ` Lane, `ARP` Engine/Tool, `FX` Slot `1–3`, `ENV` Table row, `LFO 1–4` / Mod Cord `1–8`, `SEL` Chord/Curve/Groove, `GLO` section, `SAVE` Bank `1–16`). Holding **`SEL + SELECT`** accesses the secondary selector (`SEQ` step cursor, `ENV` Table `1–16`, `EDIT` Root, `LFO 2/2` Dst Track).
+- **`MASTER` Pot:** **Master Clock Tempo (`40–220 BPM`, 1 BPM resolution)** with ADC anti-jitter and pickup (never overwrites saved project BPM on boot/load). Hold **`SEL + MASTER`** to adjust **Audition Volume (`0–100%`)** without jumping BPM on release.
+
 ### Universal Shortcuts
 - **`SEL` + White Key `1..16`:** Jump directly to **Track 1–16** from anywhere.
 - **`OCT+` / `OCT-`:** Universal **OK / Cancel** in confirmation dialogs; **Step Page** in `SEQ`; **Track Bank `1-8` / `9-16`** in `HOME`.
