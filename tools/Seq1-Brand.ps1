@@ -135,7 +135,7 @@ function Apply-Seq1Branding {
 
     # 8) Replace legacy DX7/808 Manual with SEQ-1 v0.2 Official Manual (keep legacy nodes hidden)
     $seq1Manual = @'
-<section id="tab-manual" role="tabpanel" aria-labelledby="mode-manual" hidden>
+<section id="tab-manual" role="tabpanel" aria-labelledby="mode-manual" tabindex="0" hidden>
 <div class="manual-heading">
   <div>
     <h2>SEQ-1 v0.2.0 Manual</h2>
@@ -229,9 +229,9 @@ function Apply-Seq1Branding {
 </div>
 <div hidden>
 '@
-    $Web = $Web.Replace('<section id="tab-manual" role="tabpanel" aria-labelledby="mode-manual" hidden>', $seq1Manual)
-    $Web = $Web.Replace('</section>' + "`n" + '</main>', '</div></section>' + "`n" + '</main>')
-    $Web = $Web.Replace('</section>' + "`r`n" + '</main>', '</div></section>' + "`r`n" + '</main>')
+    $Web = $Web.Replace('<section id="tab-manual" role="tabpanel" aria-labelledby="mode-manual" tabindex="0" hidden>', $seq1Manual)
+    $Web = $Web.Replace('</section>' + "`n" + '<dialog id="about-dialog"', '</div></section>' + "`n" + '<dialog id="about-dialog"')
+    $Web = $Web.Replace('</section>' + "`r`n" + '<dialog id="about-dialog"', '</div></section>' + "`r`n" + '<dialog id="about-dialog"')
 
     # 9) Append SEQ-1 Controller Script (WebMIDI Out + Quick Panel Buttons + 16-Bank .seq1/.seq1bank Manager)
     $seq1Script = @'
