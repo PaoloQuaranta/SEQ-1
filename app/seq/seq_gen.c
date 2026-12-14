@@ -15,21 +15,8 @@
 
 static int clamp_i(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-static SZ_FN void fmt_u(char *dst, unsigned val)
-{
-    char tmp[12]; unsigned n = 0;
-    if (val == 0U) { dst[0] = '0'; dst[1] = '\0'; return; }
-    while (val && n < sizeof tmp) { tmp[n++] = (char)('0' + (val % 10U)); val /= 10U; }
-    for (unsigned i = 0; i < n; ++i) dst[i] = tmp[n - 1U - i];
-    dst[n] = '\0';
-}
-
-static SZ_FN void fmt_s(char *dst, int val)
-{
-    if (val < 0) { *dst++ = '-'; fmt_u(dst, (unsigned)(-val)); }
-    else if (val > 0) { *dst++ = '+'; fmt_u(dst, (unsigned)val); }
-    else { dst[0] = '0'; dst[1] = '\0'; }
-}
+#define fmt_u seq_fmt_u
+#define fmt_s seq_fmt_s
 
 static uint32_t det_hash(uint32_t x)
 {

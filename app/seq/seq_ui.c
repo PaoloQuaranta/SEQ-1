@@ -168,22 +168,8 @@ UI_FN void set_toast(const char *msg)
     ui.dirty = 1U;
 }
 
-UI_FN void fmt_uint(char *dst, unsigned val)
-{
-    char tmp[12];
-    unsigned n = 0;
-    if (val == 0U) { dst[0] = '0'; dst[1] = '\0'; return; }
-    while (val && n < sizeof tmp) { tmp[n++] = (char)('0' + (val % 10U)); val /= 10U; }
-    for (unsigned i = 0; i < n; ++i) dst[i] = tmp[n - 1U - i];
-    dst[n] = '\0';
-}
-
-UI_FN void fmt_int(char *dst, int val)
-{
-    if (val < 0) { *dst++ = '-'; fmt_uint(dst, (unsigned)(-val)); }
-    else if (val > 0) { *dst++ = '+'; fmt_uint(dst, (unsigned)val); }
-    else { dst[0] = '0'; dst[1] = '\0'; }
-}
+#define fmt_uint seq_fmt_u
+#define fmt_int  seq_fmt_s
 
 UI_FN void fmt_bpm(char *dst, uint16_t bpm_x10)
 {

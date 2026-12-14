@@ -8,21 +8,8 @@
 
 static int clamp_i(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-static SZ_FN void fmt_u(char *dst, unsigned val)
-{
-    char tmp[12]; unsigned n = 0;
-    if (val == 0U) { dst[0] = '0'; dst[1] = '\0'; return; }
-    while (val && n < sizeof tmp) { tmp[n++] = (char)('0' + (val % 10U)); val /= 10U; }
-    for (unsigned i = 0; i < n; ++i) dst[i] = tmp[n - 1U - i];
-    dst[n] = '\0';
-}
-
-static SZ_FN void fmt_s(char *dst, int val)
-{
-    if (val < 0) { *dst++ = '-'; fmt_u(dst, (unsigned)(-val)); }
-    else if (val > 0) { *dst++ = '+'; fmt_u(dst, (unsigned)val); }
-    else { dst[0] = '0'; dst[1] = '\0'; }
-}
+#define fmt_u seq_fmt_u
+#define fmt_s seq_fmt_s
 
 static uint32_t fx_rng(void)
 {
@@ -141,84 +128,40 @@ SZ_FN void seq_fx_set_type(seq_fx_slot_t *s, uint8_t new_type)
     s->p3 = fx_defaults[new_type][2];
 }
 
+static const uint8_t fx_lim[SEQ_FX_TYPE_COUNT - 1][3][3] = {
+    { {  0,  48, 1 }, {  0,   4, 1 }, { 0,   1, 0 } }, /* TRANSPOSE */
+    { {  0,  24, 1 }, { 20, 120, 5 }, { 0,   1, 0 } }, /* HARMONIZE */
+    { { 36,  84, 1 }, {  0,   2, 1 }, { 0,   1, 0 } }, /* VOICE_LEAD */
+    { {  0,   2, 1 }, {  0, 100, 5 }, { 0,   1, 0 } }, /* NEG_HARM */
+    { {  0,   5, 1 }, {  1,   6, 1 }, { 0,  24, 1 } }, /* ECHO */
+    { {  0,   1, 0 }, {  2,   7, 1 }, { 0,  14, 1 } }, /* BOUNCE */
+    { {  0,   3, 1 }, { 10, 100, 5 }, { 2,   8, 1 } }, /* ORNAMENT */
+    { {  0,  12, 1 }, {  0,   2, 1 }, { 0, 100, 5 } }, /* STRUM */
+    { {  1,   8, 1 }, {  1,  24, 1 }, { 1,  16, 1 } }, /* PHASE */
+    { {  0,   4, 1 }, {  0,   3, 1 }, { 1,   3, 1 } }, /* ARP */
+    { { 10, 100, 5 }, {  0, 100, 5 }, { 0,  10, 1 } }, /* CHANCE */
+    { {  1,  16, 1 }, {  2,  16, 1 }, { 0,  15, 1 } }, /* MASK */
+    { { 12, 120, 1 }, { 12, 120, 1 }, { 0,   1, 0 } }, /* RANGE_FOLD */
+    { {  0,   5, 1 }, {  0,   2, 1 }, { 0,  24, 1 } }  /* POLY_RATCH */
+};
+
 SZ_FN void seq_fx_edit_param(seq_fx_slot_t *s, uint8_t idx, int delta)
 {
-    if (!delta || s->type == SEQ_FX_OFF || idx >= 3U) return;
-    switch (s->type) {
-    case SEQ_FX_TRANSPOSE:
-        if (idx == 0U) s->p1 = (uint8_t)clamp_i((int)s->p1 + delta, 0, 48);
-        else if (idx == 1U) s->p2 = (uint8_t)clamp_i((int)s->p2 + delta, 0, 4);
-        else s->p3 = (delta > 0) ? 1U : 0U;
-        break;
-    case SEQ_FX_HARMONIZE:
-        if (idx == 0U) s->p1 = (uint8_t)clamp_i((int)s->p1 + delta, 0, 24);
-        else if (idx == 1U) s->p2 = (uint8_t)clamp_i((int)s->p2 + delta * 5, 20, 120);
-        else s->p3 = (delta > 0) ? 1U : 0U;
-        break;
-    case SEQ_FX_VOICE_LEAD:
-        if (idx == 0U) s->p1 = (uint8_t)clamp_i((int)s->p1 + delta, 36, 84);
-        else if (idx == 1U) s->p2 = (uint8_t)clamp_i((int)s->p2 + delta, 0, 2);
-        else s->p3 = (delta > 0) ? 1U : 0U;
-        break;
-    case SEQ_FX_NEG_HARM:
-        if (idx == 0U) s->p1 = (uint8_t)clamp_i((int)s->p1 + delta, 0, 2);
-        else if (idx == 1U) s->p2 = (uint8_t)clamp_i((int)s->p2 + delta * 5, 0, 100);
-        else s->p3 = (delta > 0) ? 1U : 0U;
-        break;
-    case SEQ_FX_ECHO:
-        if (idx == 0U) s->p1 = (uint8_t)clamp_i((int)s->p1 + delta, 0, 5);
-        else if (idx == 1U) s->p2 = (uint8_t)clamp_i((int)s->p2 + delta, 1, 6);
-        else s->p3 = (uint8_t)clamp_i((int)s->p3 + delta, 0, 24);
-        break;
-    case SEQ_FX_BOUNCE:
-        if (idx == 0U) s->p1 = (delta > 0) ? 1U : 0U;
-        else if (idx == 1U) s->p2 = (uint8_t)clamp_i((int)s->p2 + delta, 2, 7);
-        else s->p3 = (uint8_t)clamp_i((int)s->p3 + delta, 0, 14);
-        break;
-    case SEQ_FX_ORNAMENT:
-        if (idx == 0U) s->p1 = (uint8_t)clamp_i((int)s->p1 + delta, 0, 3);
-        else if (idx == 1U) s->p2 = (uint8_t)clamp_i((int)s->p2 + delta * 5, 10, 100);
-        else s->p3 = (uint8_t)clamp_i((int)s->p3 + delta, 2, 8);
-        break;
-    case SEQ_FX_STRUM:
-        if (idx == 0U) s->p1 = (uint8_t)clamp_i((int)s->p1 + delta, 0, 12);
-        else if (idx == 1U) s->p2 = (uint8_t)clamp_i((int)s->p2 + delta, 0, 2);
-        else s->p3 = (uint8_t)clamp_i((int)s->p3 + delta * 5, 0, 100);
-        break;
-    case SEQ_FX_PHASE:
-        if (idx == 0U) s->p1 = (uint8_t)clamp_i((int)s->p1 + delta, 1, 8);
-        else if (idx == 1U) s->p2 = (uint8_t)clamp_i((int)s->p2 + delta, 1, 24);
-        else s->p3 = (uint8_t)clamp_i((int)s->p3 + delta, 1, 16);
-        break;
-    case SEQ_FX_ARP:
-        if (idx == 0U) s->p1 = (uint8_t)clamp_i((int)s->p1 + delta, 0, 4);
-        else if (idx == 1U) s->p2 = (uint8_t)clamp_i((int)s->p2 + delta, 0, 3);
-        else s->p3 = (uint8_t)clamp_i((int)s->p3 + delta, 1, 3);
-        break;
-    case SEQ_FX_CHANCE:
-        if (idx == 0U) s->p1 = (uint8_t)clamp_i((int)s->p1 + delta * 5, 10, 100);
-        else if (idx == 1U) s->p2 = (uint8_t)clamp_i((int)s->p2 + delta * 5, 0, 100);
-        else s->p3 = (uint8_t)clamp_i((int)s->p3 + delta, 0, 10);
-        break;
-    case SEQ_FX_MASK:
-        if (idx == 0U) s->p1 = (uint8_t)clamp_i((int)s->p1 + delta, 1, (int)(s->p2 ? s->p2 : 16));
-        else if (idx == 1U) {
-            s->p2 = (uint8_t)clamp_i((int)s->p2 + delta, 2, 16);
-            if (s->p1 > s->p2) s->p1 = s->p2;
-        } else s->p3 = (uint8_t)clamp_i((int)s->p3 + delta, 0, 15);
-        break;
-    case SEQ_FX_RANGE_FOLD:
-        if (idx == 0U) s->p1 = (uint8_t)clamp_i((int)s->p1 + delta, 12, (int)s->p2 - 6);
-        else if (idx == 1U) s->p2 = (uint8_t)clamp_i((int)s->p2 + delta, (int)s->p1 + 6, 120);
-        else s->p3 = (delta > 0) ? 1U : 0U;
-        break;
-    case SEQ_FX_POLY_RATCH:
-        if (idx == 0U) s->p1 = (uint8_t)clamp_i((int)s->p1 + delta, 0, 5);
-        else if (idx == 1U) s->p2 = (uint8_t)clamp_i((int)s->p2 + delta, 0, 2);
-        else s->p3 = (uint8_t)clamp_i((int)s->p3 + delta, 0, 24);
-        break;
-    default: break;
+    if (!delta || s->type == SEQ_FX_OFF || s->type >= SEQ_FX_TYPE_COUNT || idx >= 3U) return;
+    uint8_t *p = (idx == 0U) ? &s->p1 : (idx == 1U ? &s->p2 : &s->p3);
+    const uint8_t *l = fx_lim[s->type - 1U][idx];
+    if (l[2] == 0U) {
+        *p = (delta > 0) ? 1U : 0U;
+        return;
     }
+    int lo = (int)l[0], hi = (int)l[1];
+    if (s->type == SEQ_FX_MASK && idx == 0U) hi = (int)(s->p2 ? s->p2 : 16U);
+    else if (s->type == SEQ_FX_RANGE_FOLD) {
+        if (idx == 0U) hi = (int)s->p2 - 6;
+        else if (idx == 1U) lo = (int)s->p1 + 6;
+    }
+    *p = (uint8_t)clamp_i((int)*p + delta * (int)l[2], lo, hi);
+    if (s->type == SEQ_FX_MASK && idx == 1U && s->p1 > s->p2) s->p1 = s->p2;
 }
 
 SZ_FN void seq_fx_param_value(const seq_fx_slot_t *s, uint8_t idx, char *buf, unsigned *pct)

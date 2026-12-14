@@ -108,23 +108,58 @@ function Apply-Seq1Branding {
 '@
     $Web = $Web.Replace('<div class="device-scroll"', $midiUi + '<div class="device-scroll"')
 
-    # 7) Replace Projects & sounds tab content with SEQ-1 Projects & Patterns (.seq1 / .seq1bank Library)
+    # 7) Replace Projects & sounds tab content with SEQ-1 Projects & Patterns (Hardware FM-1 + Simulator .seq1/.seq1bank)
     $seq1Library = @'
 <section id="tab-library" role="tabpanel" aria-labelledby="mode-library" hidden>
 <div id="seq1-library-ui">
   <h2 style="margin:0 0 6px;color:#e1eee9">Projects &amp; Patterns</h2>
-  <p style="margin:0 0 16px;color:#9cafb9">Inspect, export, import and back up your 16 RLE-compressed CRC32 Flash project banks (<code>.seq1</code> single bank or <code>.seq1bank</code> full 16-bank archive).</p>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
-    <button type="button" class="primary" id="seq1-lib-refresh">Refresh 16 Banks</button>
-    <button type="button" id="seq1-lib-backup-all">Backup All 16 Banks (.seq1bank)</button>
-    <button type="button" id="seq1-lib-restore-all">Restore Full Backup (.seq1bank)</button>
+  <p style="margin:0 0 16px;color:#9cafb9">Back up, restore, and transfer your 16 RLE-compressed CRC32 Flash banks (<code>.seq1</code> single bank or <code>.seq1bank</code> full 16-bank archive) directly with your <strong>physical FM-1</strong> over USB-MIDI / BLE-MIDI or with the browser simulator.</p>
+
+  <!-- Hardware FM-1 Direct USB/BLE-MIDI Backup & Restore -->
+  <div style="padding:16px;border:1px solid #42705e;border-radius:10px;background:#111d1c;margin-bottom:20px">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+      <div>
+        <strong style="color:#a9efd7;font-size:15px">Hardware FM-1 · Direct Backup &amp; Restore</strong>
+        <span style="margin-left:8px;font-size:11px;padding:2px 7px;border-radius:4px;background:#1d352e;color:#9be6c9">USB-MIDI / BLE-MIDI SysEx</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="primary" id="seq1-hw-connect" style="margin:0">Connect FM-1</button>
+        <button type="button" id="seq1-hw-refresh" style="margin:0" disabled>Refresh Banks</button>
+        <button type="button" id="seq1-hw-backup-all" style="margin:0" disabled>Backup All (.seq1bank)</button>
+        <button type="button" id="seq1-hw-restore-all" style="margin:0" disabled>Restore All (.seq1bank)</button>
+      </div>
+    </div>
+    <div id="seq1-hw-ports" style="display:none;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:12px;color:#9bb3bc">
+      <label>MIDI In: <select id="seq1-hw-in" style="margin-left:4px;padding:4px 8px;font-size:11px"></select></label>
+      <label>MIDI Out: <select id="seq1-hw-out" style="margin-left:4px;padding:4px 8px;font-size:11px"></select></label>
+    </div>
+    <div style="height:6px;border-radius:3px;background:#1c2b2c;overflow:hidden;margin-bottom:8px">
+      <div id="seq1-hw-bar" style="height:100%;width:0%;background:#56d6a6;transition:width 0.12s"></div>
+    </div>
+    <div id="seq1-hw-msg" style="font-size:12px;color:#a9efd7;min-height:18px;margin-bottom:10px">Click <strong>Connect FM-1</strong> (close DAWs first on Windows, as USB-MIDI is exclusive).</div>
+    <div id="seq1-hw-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:10px"></div>
+    <input type="file" id="seq1-hw-file-one" accept=".seq1" hidden>
+    <input type="file" id="seq1-hw-file-all" accept=".seq1bank,.bin" hidden>
+  </div>
+
+  <!-- Browser Simulator 16 Local Flash Banks -->
+  <div style="padding:16px;border:1px solid #303e45;border-radius:10px;background:#131d23">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+      <strong style="color:#d4e7ee;font-size:15px">Browser Simulator · Local 16 Flash Banks</strong>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" id="seq1-lib-refresh" style="margin:0">Refresh Sim Banks</button>
+        <button type="button" id="seq1-lib-backup-all" style="margin:0">Export All (.seq1bank)</button>
+        <button type="button" id="seq1-lib-restore-all" style="margin:0">Import All (.seq1bank)</button>
+      </div>
+    </div>
     <input type="file" id="seq1-lib-file-all" accept=".seq1bank,.bin" hidden>
     <input type="file" id="seq1-lib-file-one" accept=".seq1" hidden>
+    <div id="seq1-lib-msg" style="font-size:12px;color:#a9efd7;min-height:18px;margin-bottom:10px"></div>
+    <div id="seq1-bank-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:10px"></div>
   </div>
-  <div id="seq1-lib-msg" style="font-size:12px;color:#a9efd7;min-height:20px;margin-bottom:12px"></div>
-  <div id="seq1-bank-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px"></div>
-  <div style="margin-top:18px;padding:12px 14px;border:1px solid #303e45;border-radius:8px;background:#141f25;font-size:12px;color:#94aab3">
-    <strong style="color:#d4f3e5">Tip:</strong> To save your current simulator composition into a bank, press <code>SAVE</code> on the FM-1 panel, pick a bank (<code>B1–B16</code>), select <code>Save</code>, and press <code>OCT+</code> twice — then click <strong>Refresh 16 Banks</strong> here to export it as a <code>.seq1</code> file. Direct USB-MIDI hardware bank transfer is planned for the next release.
+
+  <div style="margin-top:16px;padding:12px 14px;border:1px solid #303e45;border-radius:8px;background:#141f25;font-size:12px;color:#94aab3">
+    <strong style="color:#d4f3e5">Power-loss safe &amp; CRC32 verified:</strong> Every <code>.seq1</code> backup is CRC32-checked after reading from Flash; every restore validates CRC32 before erasing, writes payload chunks first, and commits the bank header last. You can also copy banks directly between Hardware FM-1 and the Browser Simulator with <code>→ Sim</code> / <code>→ FM-1</code>.
   </div>
 </div>
 <div hidden>
@@ -214,7 +249,7 @@ function Apply-Seq1Branding {
       <h3>7. M8 Micro-Tables (ENV) &amp; 16 RLE Flash Banks (SAVE)</h3>
       <ul>
         <li><strong>16 Micro-Tables:</strong> Dirtywave M8-style 8-row tick-rate tables (Pitch, Velocity, CC, Retrig/Loop/Kill), triggered from the <code>Aux</code> lane (alongside Cirklon Accumulators, Jumps, and Elektron Conditional Trigs <code>Fill / !Fill / 1st / !1st / Pre</code>).</li>
-        <li><strong>16 RLE Flash Banks:</strong> Column-transposed PackBits RLE + CRC32 storage across 512 KiB User Flash (a full 16-track project compresses to ~4–5 KiB). Export/import <code>.seq1</code> backups in the <strong>Projects &amp; Patterns</strong> tab.</li>
+        <li><strong>16 RLE Flash Banks:</strong> Column-transposed PackBits RLE + CRC32 storage across 512 KiB User Flash (a full 16-track project compresses to ~4–5 KiB). Back up, restore, and sync <code>.seq1</code> / <code>.seq1bank</code> files directly with your physical FM-1 over USB-MIDI or BLE-MIDI in the <strong>Projects &amp; Patterns</strong> tab.</li>
       </ul>
     </article>
     <article id="seq1-m-flash" class="manual-chapter">
@@ -287,7 +322,391 @@ function Apply-Seq1Branding {
     };
   }
 
-  // 3) 16-Bank .seq1 / .seq1bank Library Manager
+  // 3) CRC32 + 7-bit SysEx Codec + .seq1 Validator
+  function crc32(bytes) {
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) {
+      crc ^= bytes[i];
+      for (let b = 0; b < 8; b++) crc = (crc >>> 1) ^ (crc & 1 ? 0xEDB88320 : 0);
+    }
+    return (~crc) >>> 0;
+  }
+  function pack7(raw) {
+    const out = [];
+    let bits = 0, val = 0;
+    for (let i = 0; i < raw.length; i++) {
+      val |= raw[i] << bits; bits += 8;
+      while (bits >= 7) { out.push(val & 127); val >>>= 7; bits -= 7; }
+    }
+    if (bits > 0) out.push(val & 127);
+    return new Uint8Array(out);
+  }
+  function unpack7(packed, maxOut) {
+    const out = [];
+    let bits = 0, val = 0;
+    for (let i = 0; i < packed.length && out.length < maxOut; i++) {
+      val |= (packed[i] & 127) << bits; bits += 7;
+      if (bits >= 8) { out.push(val & 255); val >>>= 8; bits -= 8; }
+    }
+    return new Uint8Array(out);
+  }
+  function validateSeq1(bytes) {
+    if (!bytes || bytes.length !== BANK_STRIDE) return { ok: false, err: 'Expected 32,768-byte .seq1 bank file.' };
+    const v = new DataView(bytes.buffer, bytes.byteOffset, 32);
+    if (v.getUint32(0, true) !== 0x32514553) return { ok: false, err: 'Invalid magic (not a SEQ2 bank).' };
+    const ver = v.getUint16(4, true);
+    const hdrBytes = v.getUint16(6, true);
+    const compBytes = v.getUint32(12, true);
+    const compCrc = v.getUint32(16, true);
+    const bpm = (v.getUint16(20, true) / 10).toFixed(1);
+    if (ver !== 6 || hdrBytes < 28 || hdrBytes > 512 || compBytes === 0 || hdrBytes + compBytes > BANK_STRIDE) {
+      return { ok: false, err: 'Unsupported bank version or corrupt header.' };
+    }
+    const calc = crc32(bytes.subarray(hdrBytes, hdrBytes + compBytes));
+    if (calc !== compCrc) {
+      return { ok: false, err: 'CRC32 mismatch (expected ' + compCrc.toString(16).padStart(8,'0') + ', got ' + calc.toString(16).padStart(8,'0') + ').' };
+    }
+    const totalBytes = Math.min(BANK_STRIDE, (hdrBytes + compBytes + 3) & ~3);
+    return { ok: true, ver, hdrBytes, compBytes, totalBytes, compCrc, bpm };
+  }
+
+  // 4) Hardware FM-1 Direct WebMIDI SysEx Backup & Restore
+  let hwAccess = null, hwIn = null, hwOut = null, hwBanks = null, hwBusy = false;
+  let hwPending = null;
+  const hwBtnConn = document.getElementById('seq1-hw-connect');
+  const hwBtnRef  = document.getElementById('seq1-hw-refresh');
+  const hwBtnBak  = document.getElementById('seq1-hw-backup-all');
+  const hwBtnRes  = document.getElementById('seq1-hw-restore-all');
+  const hwPorts   = document.getElementById('seq1-hw-ports');
+  const hwSelIn   = document.getElementById('seq1-hw-in');
+  const hwSelOut  = document.getElementById('seq1-hw-out');
+  const hwBar     = document.getElementById('seq1-hw-bar');
+  const hwMsg     = document.getElementById('seq1-hw-msg');
+  const hwGrid    = document.getElementById('seq1-hw-grid');
+  const hwFileOne = document.getElementById('seq1-hw-file-one');
+  const hwFileAll = document.getElementById('seq1-hw-file-all');
+  let hwRestoreTarget = 0;
+
+  function setHwStatus(text, pct) {
+    if (hwMsg) hwMsg.textContent = text;
+    if (hwBar && typeof pct === 'number') hwBar.style.width = Math.max(0, Math.min(100, pct)) + '%';
+  }
+  function setHwBusy(busy) {
+    hwBusy = busy;
+    const ready = Boolean(hwIn && hwOut && !busy);
+    if (hwBtnConn) hwBtnConn.disabled = busy;
+    if (hwBtnRef)  hwBtnRef.disabled  = !ready;
+    if (hwBtnBak)  hwBtnBak.disabled  = !ready || !hwBanks;
+    if (hwBtnRes)  hwBtnRes.disabled  = !ready;
+    if (hwGrid) hwGrid.querySelectorAll('button').forEach(b => { b.disabled = busy || b.dataset.empty === '1'; });
+    if (grid)   grid.querySelectorAll('[data-push]').forEach(b => { b.disabled = !ready || b.dataset.empty === '1'; });
+  }
+  function onHwMidiMessage(ev) {
+    if (!hwPending) return;
+    const d = ev.data;
+    if (!d || d.length < 7 || d[0] !== 0xF0 || d[d.length - 1] !== 0xF7) return;
+    if (d[1] !== 0x7D || d[2] !== 0x53 || d[3] !== 0x51 || d[4] !== 1) return;
+    if (d[5] !== hwPending.cmd) return;
+    if (hwPending.check && !hwPending.check(d)) return;
+    const p = hwPending;
+    hwPending = null;
+    clearTimeout(p.timer);
+    p.resolve(new Uint8Array(d));
+  }
+  function bindHwPorts() {
+    if (hwIn) hwIn.onmidimessage = null;
+    hwIn  = hwAccess ? (hwAccess.inputs.get(hwSelIn.value)  || null) : null;
+    hwOut = hwAccess ? (hwAccess.outputs.get(hwSelOut.value) || null) : null;
+    if (hwIn) hwIn.onmidimessage = onHwMidiMessage;
+    setHwBusy(false);
+  }
+  function scorePort(name) {
+    if (/seq.?1|fm.?1/i.test(name)) return 3;
+    if (/usb.?midi|dispositivo audio usb|usb audio/i.test(name)) return 2;
+    if (/ble|bluetooth/i.test(name)) return 1;
+    return 0;
+  }
+  function populateHwPorts() {
+    if (!hwAccess || !hwSelIn || !hwSelOut) return;
+    const prevIn = hwSelIn.value, prevOut = hwSelOut.value;
+    const ins = Array.from(hwAccess.inputs.values());
+    const outs = Array.from(hwAccess.outputs.values());
+    hwSelIn.replaceChildren(); hwSelOut.replaceChildren();
+    ins.forEach(p => { const o = document.createElement('option'); o.value = p.id; o.textContent = p.name; hwSelIn.append(o); });
+    outs.forEach(p => { const o = document.createElement('option'); o.value = p.id; o.textContent = p.name; hwSelOut.append(o); });
+    if (ins.some(p => p.id === prevIn)) hwSelIn.value = prevIn;
+    else if (ins.length) hwSelIn.value = ins.slice().sort((a,b) => scorePort(b.name) - scorePort(a.name))[0].id;
+    if (outs.some(p => p.id === prevOut)) hwSelOut.value = prevOut;
+    else if (outs.length) hwSelOut.value = outs.slice().sort((a,b) => scorePort(b.name) - scorePort(a.name))[0].id;
+    if (hwPorts) hwPorts.style.display = 'flex';
+    bindHwPorts();
+  }
+  async function hwRequest(frame, expectedCmd, checkFn, timeoutMs = 1500, retries = 2) {
+    if (!hwIn || !hwOut) throw new Error('FM-1 MIDI ports not connected.');
+    let lastErr = null;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        return await new Promise((resolve, reject) => {
+          hwPending = {
+            cmd: expectedCmd,
+            check: checkFn,
+            resolve,
+            timer: setTimeout(() => {
+              hwPending = null;
+              reject(new Error('Timed out waiting for FM-1 SysEx reply'));
+            }, timeoutMs)
+          };
+          hwOut.send(frame);
+        });
+      } catch (e) {
+        lastErr = e;
+        if (attempt < retries) await new Promise(r => setTimeout(r, 80));
+      }
+    }
+    throw lastErr;
+  }
+  async function hwList(silent) {
+    const rep = await hwRequest(new Uint8Array([0xF0, 0x7D, 0x53, 0x51, 0x01, 0x01, 0xF7]), 0x41, null, 2000, 1);
+    const raw = unpack7(rep.subarray(6, rep.length - 1), 66);
+    const v = new DataView(raw.buffer);
+    const mask = v.getUint16(0, true);
+    const list = [];
+    let usedCount = 0;
+    for (let b = 0; b < BANKS; b++) {
+      const used = Boolean(mask & (1 << b));
+      if (used) usedCount++;
+      list.push({ used, bpm: (v.getUint16(2 + b * 4, true) / 10).toFixed(1), comp: v.getUint16(2 + b * 4 + 2, true) });
+    }
+    hwBanks = list;
+    renderHwBanks();
+    renderBanks();
+    if (!silent) setHwStatus('Connected to FM-1 (' + hwOut.name + ') — ' + usedCount + ' / 16 banks saved.', 100);
+    return list;
+  }
+  async function hwReadChunk(bank, byteOff, len) {
+    const q = byteOff >>> 2, lo = q & 127, hi = (q >> 7) & 127;
+    const frame = new Uint8Array([0xF0, 0x7D, 0x53, 0x51, 0x01, 0x02, bank, lo, hi, len, 0xF7]);
+    const rep = await hwRequest(frame, 0x42, d => d.length >= 11 && d[7] === bank && d[8] === lo && d[9] === hi, 1500, 2);
+    if (rep[6] !== 0) throw new Error('FM-1 Flash read error at offset ' + byteOff);
+    return unpack7(rep.subarray(10, rep.length - 1), len);
+  }
+  async function hwReadBank(bank, label) {
+    const img = new Uint8Array(BANK_STRIDE); img.fill(0xFF);
+    for (let off = 0; off < 192; off += 64) {
+      img.set(await hwReadChunk(bank, off, 64), off);
+    }
+    const v = new DataView(img.buffer);
+    if (v.getUint32(0, true) !== 0x32514553) throw new Error('Bank ' + (bank + 1) + ' is empty or invalid on FM-1.');
+    const hdrBytes = v.getUint16(6, true);
+    const compBytes = v.getUint32(12, true);
+    const totalBytes = Math.min(BANK_STRIDE, (hdrBytes + compBytes + 3) & ~3);
+    const totalChunks = Math.ceil(totalBytes / 64);
+    let done = 3;
+    for (let off = 192; off < totalBytes; off += 64) {
+      const len = Math.min(64, totalBytes - off);
+      img.set(await hwReadChunk(bank, off, len), off);
+      done++;
+      setHwStatus((label || ('Backing up Bank ' + (bank + 1))) + ': ' + done + '/' + totalChunks + ' chunks (' + Math.round(done * 100 / totalChunks) + '%)', done * 100 / totalChunks);
+    }
+    const chk = validateSeq1(img);
+    if (!chk.ok) throw new Error('Bank ' + (bank + 1) + ' verify failed: ' + chk.err);
+    return { img, info: chk };
+  }
+  async function hwEraseBankRaw(bank) {
+    const rep = await hwRequest(new Uint8Array([0xF0, 0x7D, 0x53, 0x51, 0x01, 0x03, bank, 0xF7]), 0x43, d => d.length >= 9 && d[7] === bank, 4000, 1);
+    if (rep[6] !== 0) throw new Error('FM-1 Flash erase failed on Bank ' + (bank + 1));
+  }
+  async function hwWriteChunk(bank, byteOff, slice) {
+    const q = byteOff >>> 2, lo = q & 127, hi = (q >> 7) & 127;
+    const p = pack7(slice);
+    const frame = new Uint8Array(11 + p.length);
+    frame.set([0xF0, 0x7D, 0x53, 0x51, 0x01, 0x04, bank, lo, hi, slice.length]);
+    frame.set(p, 10);
+    frame[10 + p.length] = 0xF7;
+    const rep = await hwRequest(frame, 0x44, d => d.length >= 11 && d[7] === bank && d[8] === lo && d[9] === hi, 1500, 2);
+    if (rep[6] !== 0) throw new Error('FM-1 Flash write failed at offset ' + byteOff);
+  }
+  async function hwWriteBank(bank, img, label) {
+    const chk = validateSeq1(img);
+    if (!chk.ok) throw new Error(chk.err);
+    const prefix = label || ('Restoring Bank ' + (bank + 1));
+    setHwStatus(prefix + ': erasing 32 KiB Flash slot...', 2);
+    await hwEraseBankRaw(bank);
+    const totalChunks = Math.ceil(chk.totalBytes / 64);
+    let done = 0;
+    // Write payload chunks FIRST (power-loss safe), then header off=0 VERY LAST!
+    for (let off = 64; off < chk.totalBytes; off += 64) {
+      const len = Math.min(64, chk.totalBytes - off);
+      await hwWriteChunk(bank, off, img.subarray(off, off + len));
+      done++;
+      setHwStatus(prefix + ': writing ' + done + '/' + totalChunks + ' chunks (' + Math.round(done * 100 / totalChunks) + '%)', done * 100 / totalChunks);
+    }
+    await hwWriteChunk(bank, 0, img.subarray(0, 64));
+    done++;
+    setHwStatus(prefix + ': committed & verified (' + chk.bpm + ' BPM, ' + (chk.compBytes / 1024).toFixed(1) + ' KiB RLE).', 100);
+    return chk;
+  }
+
+  function renderHwBanks() {
+    if (!hwGrid) return;
+    hwGrid.replaceChildren();
+    if (!hwBanks) return;
+    for (let i = 0; i < BANKS; i++) {
+      const info = hwBanks[i];
+      const card = document.createElement('div');
+      card.style.cssText = 'padding:12px;border:1px solid ' + (info.used ? '#4c8c72' : '#2a3c3c') + ';border-radius:8px;background:#152524;font-size:12px';
+      card.innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
+        '<strong style="color:' + (info.used ? '#a9efd7' : '#7f9595') + ';font-size:14px">FM-1 Bank ' + (i + 1) + '</strong>' +
+        '<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:' + (info.used ? '#1f4939;color:#bdf5de' : '#1b2b2b;color:#738c8c') + '">' + (info.used ? 'SAVED' : 'EMPTY') + '</span></div>' +
+        '<div style="color:#9bb5b0;font-size:11px;min-height:20px;margin-bottom:8px">' +
+        (info.used ? (info.bpm + ' BPM · ' + (info.comp / 1024).toFixed(1) + ' KiB RLE') : 'Empty 32 KiB RLE slot') +
+        '</div>' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">' +
+        '<button type="button" data-hw-bak="' + i + '" data-empty="' + (info.used ? '0' : '1') + '" style="margin:0;padding:5px 4px;font-size:11px"' + (info.used ? '' : ' disabled') + '>Backup .seq1</button>' +
+        '<button type="button" data-hw-res="' + i + '" style="margin:0;padding:5px 4px;font-size:11px">Restore .seq1</button>' +
+        '<button type="button" data-hw-sim="' + i + '" data-empty="' + (info.used ? '0' : '1') + '" style="margin:0;padding:5px 4px;font-size:11px"' + (info.used ? '' : ' disabled') + '>→ Sim</button>' +
+        '<button type="button" data-hw-del="' + i + '" data-empty="' + (info.used ? '0' : '1') + '" style="margin:0;padding:5px 4px;font-size:11px"' + (info.used ? '' : ' disabled') + '>Erase</button>' +
+        '</div>';
+      hwGrid.append(card);
+    }
+    hwGrid.querySelectorAll('[data-hw-bak]').forEach(b => b.onclick = async () => {
+      if (hwBusy) return;
+      const idx = Number(b.dataset.hwBak);
+      setHwBusy(true);
+      try {
+        const { img, info } = await hwReadBank(idx);
+        downloadBlob(img, 'SEQ1_HW_Bank_' + String(idx + 1).padStart(2, '0') + '.seq1');
+        setHwStatus('Backed up FM-1 Bank ' + (idx + 1) + ' (' + info.bpm + ' BPM, ' + (info.compBytes / 1024).toFixed(1) + ' KiB, CRC ' + info.compCrc.toString(16).padStart(8,'0') + ' OK).', 100);
+      } catch (e) { setHwStatus('Backup error: ' + e.message, 0); }
+      setHwBusy(false);
+    });
+    hwGrid.querySelectorAll('[data-hw-res]').forEach(b => b.onclick = () => {
+      if (hwBusy) return;
+      hwRestoreTarget = Number(b.dataset.hwRes);
+      hwFileOne.value = ''; hwFileOne.click();
+    });
+    hwGrid.querySelectorAll('[data-hw-sim]').forEach(b => b.onclick = async () => {
+      if (hwBusy) return;
+      const idx = Number(b.dataset.hwSim);
+      setHwBusy(true);
+      try {
+        const { img } = await hwReadBank(idx, 'Copying FM-1 Bank ' + (idx + 1) + ' → Simulator');
+        const flash = readFlash().slice();
+        flash.set(img, BANK_BASE + idx * BANK_STRIDE);
+        writeFlash(flash);
+        renderBanks();
+        setHwStatus('Copied FM-1 Bank ' + (idx + 1) + ' to Simulator Bank ' + (idx + 1) + '! Reload the page to load it in the Simulator.', 100);
+      } catch (e) { setHwStatus('Copy error: ' + e.message, 0); }
+      setHwBusy(false);
+    });
+    hwGrid.querySelectorAll('[data-hw-del]').forEach(b => b.onclick = async () => {
+      if (hwBusy) return;
+      const idx = Number(b.dataset.hwDel);
+      if (!confirm('Erase Bank ' + (idx + 1) + ' on your physical FM-1?')) return;
+      setHwBusy(true);
+      try {
+        setHwStatus('Erasing FM-1 Bank ' + (idx + 1) + '...', 30);
+        await hwEraseBankRaw(idx);
+        await hwList(true);
+        setHwStatus('Erased FM-1 Bank ' + (idx + 1) + '.', 100);
+      } catch (e) { setHwStatus('Erase error: ' + e.message, 0); }
+      setHwBusy(false);
+    });
+  }
+
+  if (hwBtnConn) {
+    hwBtnConn.onclick = async () => {
+      if (!navigator.requestMIDIAccess) { setHwStatus('Web MIDI SysEx unavailable (please use Chrome or Edge).', 0); return; }
+      setHwBusy(true);
+      try {
+        setHwStatus('Requesting Web MIDI SysEx access...', 10);
+        hwAccess = await navigator.requestMIDIAccess({ sysex: true });
+        hwAccess.onstatechange = populateHwPorts;
+        populateHwPorts();
+        if (!hwIn || !hwOut) { setHwStatus('No MIDI device found. Connect your powered-on FM-1 and try again.', 0); setHwBusy(false); return; }
+        setHwStatus('Querying 16 Flash banks on ' + hwOut.name + '...', 40);
+        await hwList(false);
+        hwBtnConn.textContent = 'Reconnect';
+      } catch (e) {
+        setHwStatus('No response from FM-1 (' + e.message + '). Make sure the latest SEQ-1 v0.2.0 build is flashed via Flash & Update, and close any DAW using USB-MIDI.', 0);
+      }
+      setHwBusy(false);
+    };
+  }
+  if (hwSelIn) hwSelIn.onchange = bindHwPorts;
+  if (hwSelOut) hwSelOut.onchange = bindHwPorts;
+  if (hwBtnRef) hwBtnRef.onclick = async () => {
+    if (hwBusy) return;
+    setHwBusy(true);
+    try { setHwStatus('Refreshing 16 banks from FM-1...', 30); await hwList(false); }
+    catch (e) { setHwStatus('Refresh error: ' + e.message, 0); }
+    setHwBusy(false);
+  };
+  if (hwFileOne) hwFileOne.onchange = async () => {
+    const f = hwFileOne.files[0]; if (!f || hwBusy) return;
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const chk = validateSeq1(bytes);
+    if (!chk.ok) { setHwStatus('Cannot restore: ' + chk.err, 0); return; }
+    const target = hwRestoreTarget;
+    if (hwBanks && hwBanks[target] && hwBanks[target].used) {
+      if (!confirm('Overwrite existing FM-1 Bank ' + (target + 1) + ' with "' + f.name + '" (' + chk.bpm + ' BPM)?')) return;
+    }
+    setHwBusy(true);
+    try {
+      await hwWriteBank(target, bytes, 'Restoring Bank ' + (target + 1));
+      await hwList(true);
+      setHwStatus('Restored "' + f.name + '" to FM-1 Bank ' + (target + 1) + ' (' + chk.bpm + ' BPM, CRC32 OK)!', 100);
+    } catch (e) { setHwStatus('Restore error: ' + e.message, 0); }
+    setHwBusy(false);
+  };
+  if (hwBtnBak) hwBtnBak.onclick = async () => {
+    if (hwBusy || !hwBanks) return;
+    const usedIdx = [];
+    for (let i = 0; i < BANKS; i++) if (hwBanks[i].used) usedIdx.push(i);
+    if (!usedIdx.length) { setHwStatus('All 16 banks on FM-1 are empty — nothing to back up.', 0); return; }
+    setHwBusy(true);
+    try {
+      const archive = new Uint8Array(FLASH_BYTES); archive.fill(0xFF);
+      for (let k = 0; k < usedIdx.length; k++) {
+        const idx = usedIdx[k];
+        const { img } = await hwReadBank(idx, 'Backup All (' + (k + 1) + '/' + usedIdx.length + ') Bank ' + (idx + 1));
+        archive.set(img, BANK_BASE + idx * BANK_STRIDE);
+      }
+      downloadBlob(archive, 'SEQ-1_v0.2.0_HW_AllBanks.seq1bank');
+      setHwStatus('Backed up all ' + usedIdx.length + ' saved banks from FM-1 (.seq1bank, CRC32 verified)!', 100);
+    } catch (e) { setHwStatus('Backup All error: ' + e.message, 0); }
+    setHwBusy(false);
+  };
+  if (hwBtnRes) hwBtnRes.onclick = () => { if (!hwBusy) { hwFileAll.value = ''; hwFileAll.click(); } };
+  if (hwFileAll) hwFileAll.onchange = async () => {
+    const f = hwFileAll.files[0]; if (!f || hwBusy) return;
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    if (bytes.length !== FLASH_BYTES) { setHwStatus('Invalid .seq1bank file (expected 536,576 bytes).', 0); return; }
+    const valid = [];
+    for (let i = 0; i < BANKS; i++) {
+      const slice = bytes.subarray(BANK_BASE + i * BANK_STRIDE, BANK_BASE + (i + 1) * BANK_STRIDE);
+      if (new DataView(slice.buffer, slice.byteOffset, 4).getUint32(0, true) === 0x32514553) {
+        const chk = validateSeq1(slice);
+        if (!chk.ok) { setHwStatus('Aborted: Bank ' + (i + 1) + ' in archive failed check (' + chk.err + ').', 0); return; }
+        valid.push({ idx: i, slice, chk });
+      }
+    }
+    if (!valid.length) { setHwStatus('Archive contains no saved SEQ-1 banks.', 0); return; }
+    if (!confirm('Restore ' + valid.length + ' bank(s) from "' + f.name + '" to your physical FM-1? Matching banks on the FM-1 will be overwritten.')) return;
+    setHwBusy(true);
+    try {
+      for (let k = 0; k < valid.length; k++) {
+        const item = valid[k];
+        await hwWriteBank(item.idx, item.slice, 'Restore All (' + (k + 1) + '/' + valid.length + ') Bank ' + (item.idx + 1));
+      }
+      await hwList(true);
+      setHwStatus('Restored all ' + valid.length + ' banks to physical FM-1 (CRC32 verified)!', 100);
+    } catch (e) { setHwStatus('Restore All error: ' + e.message, 0); }
+    setHwBusy(false);
+  };
+
+  // 5) Browser Simulator 16-Bank .seq1 / .seq1bank Library Manager
   function b64Decode(str) {
     const bin = atob(str), out = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -341,34 +760,48 @@ function Apply-Seq1Branding {
   function renderBanks() {
     if (!grid) return;
     const flash = readFlash();
+    const hwReady = Boolean(hwIn && hwOut && !hwBusy);
     grid.replaceChildren();
     for (let i = 0; i < BANKS; i++) {
       const info = parseBank(flash, i);
       const card = document.createElement('div');
       card.style.cssText = 'padding:12px;border:1px solid ' + (info.used ? '#4c7c68' : '#303e45') + ';border-radius:8px;background:#141f25;font-size:12px';
-      const num = String(i + 1).padStart(2, '0');
       card.innerHTML =
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
-        '<strong style="color:' + (info.used ? '#a9efd7' : '#8598a0') + ';font-size:14px">Bank ' + (i + 1) + '</strong>' +
+        '<strong style="color:' + (info.used ? '#a9efd7' : '#8598a0') + ';font-size:14px">Sim Bank ' + (i + 1) + '</strong>' +
         '<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:' + (info.used ? '#214235;color:#bdf5de' : '#1f2b31;color:#788c94') + '">' + (info.used ? 'SAVED' : 'EMPTY') + '</span></div>' +
         '<div style="color:#9bb0b8;font-size:11px;min-height:32px;margin-bottom:8px">' +
         (info.used ? (info.bpm + ' BPM · ' + (info.comp / 1024).toFixed(1) + ' KiB RLE<br>CRC <code>' + info.crc.toString(16).padStart(8,'0') + '</code>') : 'Empty 32 KiB RLE slot') +
         '</div>' +
-        '<div style="display:flex;gap:6px">' +
-        '<button type="button" data-exp="' + i + '" style="flex:1;margin:0;padding:5px 6px;font-size:11px"' + (info.used ? '' : ' disabled') + '>Export .seq1</button>' +
-        '<button type="button" data-imp="' + i + '" style="flex:1;margin:0;padding:5px 6px;font-size:11px">Import .seq1</button>' +
+        '<div style="display:flex;gap:5px;flex-wrap:wrap">' +
+        '<button type="button" data-exp="' + i + '" style="flex:1;margin:0;padding:5px 4px;font-size:11px"' + (info.used ? '' : ' disabled') + '>Export</button>' +
+        '<button type="button" data-imp="' + i + '" style="flex:1;margin:0;padding:5px 4px;font-size:11px">Import</button>' +
+        '<button type="button" data-push="' + i + '" data-empty="' + (info.used ? '0' : '1') + '" style="flex:1;margin:0;padding:5px 4px;font-size:11px"' + (info.used && hwReady ? '' : ' disabled') + '>→ FM-1</button>' +
         '</div>';
       grid.append(card);
     }
     grid.querySelectorAll('[data-exp]').forEach(b => b.onclick = () => {
       const idx = Number(b.dataset.exp), flash = readFlash();
       const slice = flash.slice(BANK_BASE + idx * BANK_STRIDE, BANK_BASE + (idx + 1) * BANK_STRIDE);
-      downloadBlob(slice, 'SEQ1_Bank_' + String(idx + 1).padStart(2, '0') + '.seq1');
-      msg.textContent = 'Exported Bank ' + (idx + 1) + ' (.seq1, 32 KiB RLE + CRC32).';
+      downloadBlob(slice, 'SEQ1_Sim_Bank_' + String(idx + 1).padStart(2, '0') + '.seq1');
+      msg.textContent = 'Exported Sim Bank ' + (idx + 1) + ' (.seq1, 32 KiB RLE + CRC32).';
     });
     grid.querySelectorAll('[data-imp]').forEach(b => b.onclick = () => {
       importTarget = Number(b.dataset.imp);
       fileOne.value = ''; fileOne.click();
+    });
+    grid.querySelectorAll('[data-push]').forEach(b => b.onclick = async () => {
+      if (hwBusy || !hwIn || !hwOut) return;
+      const idx = Number(b.dataset.push), flash = readFlash();
+      const slice = flash.slice(BANK_BASE + idx * BANK_STRIDE, BANK_BASE + (idx + 1) * BANK_STRIDE);
+      if (!confirm('Send Sim Bank ' + (idx + 1) + ' to physical FM-1 Bank ' + (idx + 1) + '?')) return;
+      setHwBusy(true);
+      try {
+        await hwWriteBank(idx, slice, 'Sending Sim Bank ' + (idx + 1) + ' → FM-1');
+        await hwList(true);
+        setHwStatus('Sent Sim Bank ' + (idx + 1) + ' to physical FM-1 Bank ' + (idx + 1) + '!', 100);
+      } catch (e) { setHwStatus('Send error: ' + e.message, 0); }
+      setHwBusy(false);
     });
   }
 
@@ -376,14 +809,13 @@ function Apply-Seq1Branding {
     fileOne.onchange = async () => {
       const f = fileOne.files[0]; if (!f) return;
       const bytes = new Uint8Array(await f.arrayBuffer());
-      if (bytes.length !== BANK_STRIDE || new DataView(bytes.buffer).getUint32(0, true) !== 0x32514553) {
-        msg.textContent = 'Invalid .seq1 file (expected 32 KiB SEQ2 RLE bank).'; return;
-      }
+      const chk = validateSeq1(bytes);
+      if (!chk.ok) { msg.textContent = 'Invalid .seq1 file: ' + chk.err; return; }
       const flash = readFlash().slice();
       flash.set(bytes, BANK_BASE + importTarget * BANK_STRIDE);
       writeFlash(flash);
       renderBanks();
-      msg.textContent = 'Imported into Bank ' + (importTarget + 1) + '! Reload the page to load it in the simulator (SAVE -> Load Bank ' + (importTarget + 1) + ').';
+      msg.textContent = 'Imported into Sim Bank ' + (importTarget + 1) + ' (' + chk.bpm + ' BPM, CRC32 OK)! Reload the page to load it in the simulator.';
     };
   }
   const btnRef = document.getElementById('seq1-lib-refresh');

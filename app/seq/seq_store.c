@@ -465,7 +465,9 @@ SZ_FN int seq_store_erase_bank(uint8_t bank)
 {
     if (!flash_ready_for_bank(bank)) return -1;
     uint32_t base = bank_offset(bank);
-    if (fm1_flash_erase(base) != FM1_FLASH_OK) return -2;
+    for (uint32_t s = 0; s < BANK_SECTORS; ++s) {
+        if (fm1_flash_erase(base + s * FM1_FLASH_SECTOR_BYTES) != FM1_FLASH_OK) return -2;
+    }
     bank_used_mask &= (uint16_t)~(1U << bank);
     return 0;
 }

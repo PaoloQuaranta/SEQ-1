@@ -168,6 +168,22 @@ static uint32_t rng_next(void)
 
 #define SZ_FN __attribute__((minsize))
 
+SZ_FN void seq_fmt_u(char *dst, unsigned val)
+{
+    char tmp[12]; unsigned n = 0;
+    if (val == 0U) { dst[0] = '0'; dst[1] = '\0'; return; }
+    while (val && n < sizeof tmp) { tmp[n++] = (char)('0' + (val % 10U)); val /= 10U; }
+    for (unsigned i = 0; i < n; ++i) dst[i] = tmp[n - 1U - i];
+    dst[n] = '\0';
+}
+
+SZ_FN void seq_fmt_s(char *dst, int val)
+{
+    if (val < 0) { *dst++ = '-'; seq_fmt_u(dst, (unsigned)(-val)); }
+    else if (val > 0) { *dst++ = '+'; seq_fmt_u(dst, (unsigned)val); }
+    else { dst[0] = '0'; dst[1] = '\0'; }
+}
+
 SZ_FN uint8_t seq_quantize_note(uint8_t note, uint8_t root, uint8_t scale_idx)
 {
     if (scale_idx == 0U || scale_idx >= SEQ_SCALE_COUNT) return note;

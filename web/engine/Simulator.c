@@ -153,7 +153,7 @@ const uint8_t *fm1_flash_map(uint32_t at, size_t bytes)
 int fm1_flash_invalidate(uint32_t at, size_t bytes)
 { return at <= sizeof flash && bytes <= sizeof flash - at ? 0 : FM1_FLASH_INVALID; }
 /* Optional test capture; the ordinary offline workbench has no live outputs. */
-static struct { uint8_t port, bytes, data[16]; } midi_capture[256];
+static struct { uint8_t port, bytes, data[128]; } midi_capture[256];
 static unsigned capture_read, capture_write, capture_on, midi_ready = 6, midi_busy;
 static unsigned midi_source = FM1_MIDI_USB;
 unsigned fm1_midi_output_ports(void) { return 6; }
@@ -164,7 +164,7 @@ int fm1_midi_send_port(unsigned port, const uint8_t *data, size_t bytes)
 {
     if (port >= 3 || !(midi_ready & (1U << port)) || !data || !bytes || bytes > 128) return -1;
     if (midi_busy & (1U << port)) return -2;
-    if (capture_on && bytes <= 16U) {
+    if (capture_on && bytes <= 128U) {
         if (capture_write - capture_read >= 256U) capture_read = capture_write - 255U;
         unsigned at = capture_write++ & 255U;
         midi_capture[at].port = (uint8_t)port; midi_capture[at].bytes = (uint8_t)bytes;

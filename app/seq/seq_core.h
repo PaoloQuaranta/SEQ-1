@@ -16,6 +16,8 @@ const char *seq_lane_name(uint8_t lane_idx);
 const char *seq_chord_name(uint8_t chord_idx);
 const char *seq_scale_name(uint8_t scale_idx);
 const char *seq_note_name(uint8_t note, char buf[5]);
+void        seq_fmt_u(char *dst, unsigned val);
+void        seq_fmt_s(char *dst, int val);
 const char *seq_dac_mode_name(uint8_t mode);
 const char *seq_pot_mode_name(uint8_t mode);
 const char *seq_clk_src_name(uint8_t src);
