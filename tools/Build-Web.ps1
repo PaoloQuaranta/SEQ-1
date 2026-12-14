@@ -134,6 +134,20 @@ $replacements = @{
     '/*FM1_SIM_SCRIPT*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/Simulator.js'))
     '/*FM1_SAMPLE_SCRIPT*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/Samples.js'))
 }
+# SEQ-1 WebMIDI updater compatibility fix (applied in-memory so sdk/ stays 100% untouched):
+# Match localized Windows OTA loader port names (e.g. "Dispositivo audio USB" / "USB Audio Device")
+# and skip the legacy groovebox sample-bank init check after flashing SEQ-1.
+$replacements['/*FM1_SCRIPT*/'] = $replacements['/*FM1_SCRIPT*/'].Replace(
+    '/fm.?1|felucca|sloop|clipper|ota|sinco|usb.?midi|composite/i',
+    '/fm.?1|felucca|sloop|clipper|ota|sinco|usb|compos/i'
+)
+if ($PackageJson) {
+    $web = $web.Replace(
+        "await FM1EnsureSamples({",
+        "if(false)await FM1EnsureSamples({"
+    )
+    $web = $web.Replace('<title>FM1 工作台</title>', '<title>SEQ-1 · FM-1 WebMIDI Flasher & Workbench</title>')
+}
 # SEQ-1 LocalPreview enhancements (applied in-memory so sdk/ stays 100% untouched):
 # Drain outgoing MIDI from WASM core and bridge it to Web MIDI Output + live monitor.
 if ($LocalPreview) {
