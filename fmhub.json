@@ -1,5 +1,5 @@
 {
-  "what": "16-track polymetric compositional MIDI sequencer over USB, BLE and TRS DIN. Seven independent lanes per track, Neo-Riemannian Tonnetz conductor, 6 generative engines (Change Ringing, L-Systems, Schillinger, Counterpoint, Tintinnabuli, Reich), 14 MIDI FX, 4 cross-mod LFOs and 16 Flash banks.",
+  "what": "16-track polymetric compositional MIDI sequencer over USB, BLE and TRS DIN. Seven independent lanes per track, Neo-Riemannian Tonnetz conductor, 7 generative engines (Euclid, Change Ringing, L-Systems, Schillinger, Counterpoint, Reich), 14 MIDI FX, 4 cross-mod LFOs and 16 Flash banks.",
   "author": "Paolo Quaranta",
   "kinds": ["groove"],
   "play": "https://paoloquaranta.github.io/SEQ-1/",
