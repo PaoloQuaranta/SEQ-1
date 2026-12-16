@@ -256,10 +256,9 @@ EXPORT("sim_release") void sim_release(void)
 }
 EXPORT("sim_clear") void sim_clear(void)
 {
-    /* Clear project slots and their staging sector, not the sample bank.
-     * Keep the monitor setting when restarting the browser instruments. */
+    /* Clear all 16 SEQ-1 Flash banks + globals cleanly, keeping monitor volume. */
     unsigned level = controls.knob;
-    memset(flash, 255, GROOVE_SAMPLE_OFFSET); ++flash_revision;
+    memset(flash, 255, sizeof flash); ++flash_revision;
     sim_boot(0);
     sim_control(3, 0, (int)level);
 }

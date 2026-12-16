@@ -12,6 +12,7 @@ enum {
 void    seq_store_boot_load(void);
 void    seq_store_refresh_index(void);
 uint8_t seq_store_bank_used(uint8_t bank);
+uint8_t seq_store_bank_tag(uint8_t bank); /* 0=User/Saved, 1=Init, 2=Demo */
 
 /* Dual-sector ping-pong Global Device Settings (DAC mode, Clock, MIDI, Master pot, last bank). */
 int seq_store_save_globals(void);

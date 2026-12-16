@@ -137,7 +137,7 @@ $replacements = @{
 # Apply SEQ-1 v0.2.1 branding, WebMIDI Out, Projects & Patterns (.seq1/.seq1bank),
 # localized Windows OTA fix, and SEQ-1 Manual in-memory (keeps sdk/ 100% untouched).
 . (Join-Path $PSScriptRoot 'Seq1-Brand.ps1')
-$web = Apply-Seq1Branding -Web $web -Replacements $replacements -IsPackage:([bool]$PackageJson) -Version 'v0.2.1'
+$web = Apply-Seq1Branding -Web $web -Replacements $replacements -IsPackage:([bool]$PackageJson) -Version 'v0.3.0'
 foreach ($file in @('THIRD_PARTY.md','LICENSE.md')) {
     $notice = [IO.File]::ReadAllText((Join-Path $root $file))
     if ($file -ceq 'THIRD_PARTY.md' -and !$notice.StartsWith('# Third-party notices')) { throw 'Use the public distribution notices.' }

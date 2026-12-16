@@ -8,7 +8,7 @@ function Apply-Seq1Branding {
         [string]$Web,
         [hashtable]$Replacements,
         [switch]$IsPackage,
-        [string]$Version = 'v0.2.1'
+        [string]$Version = 'v0.3.0'
     )
 
     # 1) Localized Windows OTA loader port + reconnect fix
@@ -34,6 +34,7 @@ function Apply-Seq1Branding {
     $simJs = $simJs.Replace('return message;', $midiDrain)
     $flashHook = 'function receive(message) { if(message.midiOut&&globalThis.SEQ1MidiOut)globalThis.SEQ1MidiOut(message.midiOut); if(message.flash&&globalThis.SEQ1OnFlash)globalThis.SEQ1OnFlash(message.flash);'
     $simJs = $simJs.Replace('function receive(message) {', $flashHook)
+    $simJs = $simJs.Replace("storageKey='fm1.simulator.flash.v4'", "storageKey='seq1.simulator.flash.v1'")
     $Replacements['/*FM1_SIM_SCRIPT*/'] = $simJs
 
     # 3) I18n branding overrides (English + Chinese fallback)
@@ -53,7 +54,7 @@ function Apply-Seq1Branding {
     $Web = $Web.Replace('<b>FM1<span>M-VAVE</span></b>', '<b>SEQ-1<span>M-VAVE FM-1</span></b>')
     $Web = $Web.Replace('<div class="device-brand">FM–1 <span>WORKBENCH</span></div>', '<div class="device-brand">SEQ–1 <span>M-VAVE FM-1</span></div>')
     $Web = $Web.Replace('POLYPHONIC SYNTHESIZER', 'COMPOSITIONAL MIDI SEQUENCER')
-    $Web = $Web.Replace('8 TRACKS / 64 STEPS</span><span>6 ENGINES', '16 TRACKS · 64 STEPS · 6 GEN</span><span>14 MIDI FX · BLE/USB')
+    $Web = $Web.Replace('8 TRACKS / 64 STEPS</span><span>6 ENGINES', '16 TRACKS · 64 STEPS · 7 GEN</span><span>14 MIDI FX · BLE/USB')
     $Web = $Web.Replace('image-rendering:pixelated;', 'image-rendering:auto;')
     $Web = $Web.Replace("`$('release-version').textContent=FM1_SIMULATOR.release_version||FM1_PACKAGE?.release_version||'';",
                         "`$('release-version').textContent='$Version';")
@@ -71,8 +72,8 @@ function Apply-Seq1Branding {
 <aside class="preset-home seq1-sidebar" aria-label="SEQ-1 Navigation & Quick Reference">
 <div class="preset-home-head">
   <small>M-VAVE FM-1 FIRMWARE</small>
-  <strong>SEQ-1 v0.2.1</strong>
-  <span>16 Tracks · 6 Engines · 14 MIDI FX</span>
+  <strong>SEQ-1 v0.3.0</strong>
+  <span>16 Tracks · 7 Engines · 14 MIDI FX</span>
 </div>
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:14px">
   <button type="button" class="primary" onclick="seq1TapBtn(12)">Play / Stop</button>
@@ -90,11 +91,11 @@ function Apply-Seq1Branding {
 </div>
 <div style="font-size:11px;line-height:1.65;color:#9bb3bc;border-top:1px solid #303e45;padding-top:12px">
   <div style="color:#d4f3e5;font-weight:600;margin-bottom:4px">Fixed Hardware Controls</div>
-  <div><code style="color:#a9efd7">ALGO</code> — Always Track 1–16</div>
-  <div><code style="color:#a9efd7">PRESETS</code> — Always Scene 1–16</div>
-  <div><code style="color:#a9efd7">SELECT</code> — Page Item / Row / Slot</div>
+  <div><code style="color:#a9efd7">ALGO</code> — Track 1–16 (<code>SEL+</code> Pat)</div>
+  <div><code style="color:#a9efd7">SELECT</code> — Page Item / Lane / Engine</div>
+  <div><code style="color:#a9efd7">PRESETS</code> — Fine Control (<code>SEL+</code> Scene)</div>
   <div><code style="color:#a9efd7">MASTER</code> — 40–220 BPM (<code>SEL+</code> Vol)</div>
-  <div><code style="color:#a9efd7">OCT±</code> — Pages / Banks / OK-Cancel</div>
+  <div><code style="color:#a9efd7">OCT±</code> — Pages / OK-Cancel / Panic</div>
 </div>
 <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid #303e45;font-size:11px">
   <a href="https://webarmonium.net" target="_blank" rel="noopener">webarmonium.net</a>
@@ -161,6 +162,7 @@ function Apply-Seq1Branding {
         <button type="button" id="seq1-lib-refresh" style="margin:0">Refresh Sim Banks</button>
         <button type="button" id="seq1-lib-backup-all" style="margin:0">Export All (.seq1bank)</button>
         <button type="button" id="seq1-lib-restore-all" style="margin:0">Import All (.seq1bank)</button>
+        <button type="button" id="seq1-lib-reset" style="margin:0">Reset Sim Flash</button>
       </div>
     </div>
     <input type="file" id="seq1-lib-file-all" accept=".seq1bank,.bin" hidden>
@@ -284,7 +286,7 @@ function Apply-Seq1Branding {
 <script>
 (()=>{
   'use strict';
-  const STORAGE_KEY = 'fm1.simulator.flash.v4';
+  const STORAGE_KEY = 'seq1.simulator.flash.v1';
   const FLASH_BYTES = 536576;
   const BANK_BASE = 0x2000;
   const BANK_STRIDE = 0x8000;
@@ -833,8 +835,13 @@ function Apply-Seq1Branding {
   if (btnRef) btnRef.onclick = () => { renderBanks(); msg.textContent = 'Refreshed 16 Flash banks from browser storage.'; };
   const btnBak = document.getElementById('seq1-lib-backup-all');
   if (btnBak) btnBak.onclick = () => {
-    downloadBlob(readFlash(), 'SEQ-1_v0.2.1_AllBanks.seq1bank');
+    downloadBlob(readFlash(), 'SEQ-1_v0.3.0_AllBanks.seq1bank');
     msg.textContent = 'Downloaded full 16-bank backup (.seq1bank, 524 KiB).';
+  };
+  const btnReset = document.getElementById('seq1-lib-reset');
+  if (btnReset) btnReset.onclick = () => {
+    const clearBtn = document.getElementById('sim-clear');
+    if (clearBtn) { clearBtn.click(); setTimeout(renderBanks, 350); }
   };
   const btnRes = document.getElementById('seq1-lib-restore-all');
   if (btnRes) btnRes.onclick = () => { fileAll.value = ''; fileAll.click(); };

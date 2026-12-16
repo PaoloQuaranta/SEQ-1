@@ -2,16 +2,18 @@
 /* SEQ-1 v2.0: 14 Musical Non-Destructive MIDI FX, Punch FX, M8 Tables, 4 Cross-Mod LFOs & Cross-Track Mod. */
 #include "seq_fx.h"
 #include "seq_core.h"
+#include "seq_gen.h"
 #include <string.h>
 
 #define SZ_FN __attribute__((minsize))
+#define SZ_NI __attribute__((noinline, minsize))
 
-static int clamp_i(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+static SZ_NI int clamp_i(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 #define fmt_u seq_fmt_u
 #define fmt_s seq_fmt_s
 
-static uint32_t fx_rng(void)
+static SZ_NI uint32_t fx_rng(void)
 {
     uint32_t x = seq.rng_state;
     if (!x) x = 0x9E3779B9U;
@@ -79,9 +81,7 @@ static const uint8_t fx_defaults[SEQ_FX_TYPE_COUNT][3] = {
     { 0, 2, 12 }    /* PolyRt: 3:2, Decresc, 0st */
 };
 
-static const char *const echo_div_names[6] = { "1/16", "1/16.", "1/8", "1/8.", "1/4", "1/8T" };
 static const uint8_t     echo_div_ticks[6] = { 24, 36, 48, 72, 96, 32 };
-static const char *const poly_ratio_names[6] = { "3:2", "5:4", "7:4", "5:2", "7:8", "3:4" };
 static const uint8_t     poly_ratio_num[6]   = { 3, 5, 7, 5, 7, 3 };
 static const uint8_t     poly_ratio_den[6]   = { 2, 4, 4, 2, 8, 4 };
 static const char *const punch_names[8] = {
@@ -164,83 +164,59 @@ SZ_FN void seq_fx_edit_param(seq_fx_slot_t *s, uint8_t idx, int delta)
     if (s->type == SEQ_FX_MASK && idx == 1U && s->p1 > s->p2) s->p1 = s->p2;
 }
 
-SZ_FN void seq_fx_param_value(const seq_fx_slot_t *s, uint8_t idx, char *buf, unsigned *pct)
+/* Compact table-driven formatter for all 14 FX x 3 params (replaces huge switch). */
+enum {
+    FXF_S = 0, FXF_U, FXF_PCT, FXF_T, FXF_B, FXF_X, FXF_OCT, FXF_NOTE, FXF_ENUM
+};
+typedef struct { uint8_t kind; int8_t a; uint8_t b; uint8_t c; } fx_pfmt_t;
+
+SZ_NI void seq_fx_param_value(const seq_fx_slot_t *s, uint8_t idx, char *buf, unsigned *pct)
 {
-    buf[0] = '-'; buf[1] = '-'; buf[2] = '\0';
-    *pct = 0;
-    if (s->type == SEQ_FX_OFF || idx >= 3U) return;
-    switch (s->type) {
-    case SEQ_FX_TRANSPOSE:
-        if (idx == 0U) { fmt_s(buf, (int)s->p1 - 24); *pct = (unsigned)s->p1 * 100U / 48U; }
-        else if (idx == 1U) { fmt_s(buf, (int)s->p2 - 2); *pct = (unsigned)s->p2 * 25U; }
-        else { strcpy(buf, s->p3 ? "On" : "Off"); *pct = s->p3 ? 100U : 0U; }
-        break;
-    case SEQ_FX_HARMONIZE:
-        if (idx == 0U) { fmt_s(buf, (int)s->p1 - 12); *pct = (unsigned)s->p1 * 100U / 24U; }
-        else if (idx == 1U) { fmt_u(buf, s->p2); strcat(buf, "%"); *pct = (unsigned)(s->p2 - 20U); }
-        else { strcpy(buf, s->p3 ? "Scale" : "Chrom"); *pct = s->p3 ? 100U : 0U; }
-        break;
-    case SEQ_FX_VOICE_LEAD:
-        if (idx == 0U) { seq_note_name(s->p1, buf); *pct = (unsigned)(s->p1 - 36U) * 100U / 48U; }
-        else if (idx == 1U) { static const char *const sp[3] = {"Close","Drop2","Open"}; strcpy(buf, sp[s->p2 % 3U]); *pct = s->p2 * 50U; }
-        else { strcpy(buf, s->p3 ? "Auto" : "Fixed"); *pct = s->p3 ? 100U : 0U; }
-        break;
-    case SEQ_FX_NEG_HARM:
-        if (idx == 0U) { static const char *const ax[3] = {"Key","Bartok","Trit."}; strcpy(buf, ax[s->p1 % 3U]); *pct = s->p1 * 50U; }
-        else if (idx == 1U) { fmt_u(buf, s->p2); strcat(buf, "%"); *pct = s->p2; }
-        else { strcpy(buf, s->p3 ? "Snap" : "Raw"); *pct = s->p3 ? 100U : 0U; }
-        break;
-    case SEQ_FX_ECHO:
-        if (idx == 0U) { strcpy(buf, echo_div_names[s->p1 < 6U ? s->p1 : 0]); *pct = s->p1 * 20U; }
-        else if (idx == 1U) { fmt_u(buf, s->p2); *pct = s->p2 * 100U / 6U; }
-        else { fmt_s(buf, (int)s->p3 - 12); *pct = s->p3 * 100U / 24U; }
-        break;
-    case SEQ_FX_BOUNCE:
-        if (idx == 0U) { strcpy(buf, s->p1 ? "Ritard" : "Accel"); *pct = s->p1 ? 100U : 25U; }
-        else if (idx == 1U) { fmt_u(buf, s->p2); *pct = (unsigned)(s->p2 - 2U) * 20U; }
-        else { fmt_s(buf, (int)s->p3 - 7); *pct = (unsigned)s->p3 * 100U / 14U; }
-        break;
-    case SEQ_FX_ORNAMENT:
-        if (idx == 0U) { static const char *const os[4] = {"Grace","Mord.","Trill","Slide"}; strcpy(buf, os[s->p1 & 3U]); *pct = (s->p1 & 3U) * 33U; }
-        else if (idx == 1U) { fmt_u(buf, s->p2); strcat(buf, "%"); *pct = s->p2; }
-        else { fmt_u(buf, s->p3); strcat(buf, "t"); *pct = (unsigned)(s->p3 - 2U) * 16U; }
-        break;
-    case SEQ_FX_STRUM:
-        if (idx == 0U) { fmt_u(buf, s->p1); strcat(buf, "t"); *pct = s->p1 * 100U / 12U; }
-        else if (idx == 1U) { static const char *const dn[3] = {"Up","Down","Alt"}; strcpy(buf, dn[s->p2 % 3U]); *pct = s->p2 * 50U; }
-        else { fmt_u(buf, s->p3); strcat(buf, "%"); *pct = s->p3; }
-        break;
-    case SEQ_FX_PHASE:
-        if (idx == 0U) { fmt_u(buf, s->p1); strcat(buf, "b"); *pct = s->p1 * 100U / 8U; }
-        else if (idx == 1U) { fmt_u(buf, s->p2); strcat(buf, "t"); *pct = s->p2 * 100U / 24U; }
-        else { fmt_u(buf, s->p3); strcat(buf, "x"); *pct = s->p3 * 100U / 16U; }
-        break;
-    case SEQ_FX_ARP:
-        if (idx == 0U) { static const char *const am[5] = {"Up","Down","UpDn","Conv","Rand"}; strcpy(buf, am[s->p1 % 5U]); *pct = s->p1 * 25U; }
-        else if (idx == 1U) { static const char *const ar[4] = {"1/8","1/16","1/16T","1/32"}; strcpy(buf, ar[s->p2 & 3U]); *pct = (s->p2 & 3U) * 33U; }
-        else { fmt_u(buf, s->p3); strcat(buf, " Oct"); *pct = (unsigned)(s->p3 - 1U) * 50U; }
-        break;
-    case SEQ_FX_CHANCE:
-        if (idx == 0U) { fmt_u(buf, s->p1); strcat(buf, "%"); *pct = s->p1; }
-        else if (idx == 1U) { fmt_u(buf, s->p2); strcat(buf, "%"); *pct = s->p2; }
-        else { fmt_u(buf, s->p3); strcat(buf, "t"); *pct = s->p3 * 10U; }
-        break;
-    case SEQ_FX_MASK:
-        if (idx == 0U) { fmt_u(buf, s->p1); *pct = s->p2 ? (unsigned)s->p1 * 100U / s->p2 : 0U; }
-        else if (idx == 1U) { fmt_u(buf, s->p2); *pct = (unsigned)s->p2 * 100U / 16U; }
-        else { fmt_u(buf, s->p3); *pct = (unsigned)s->p3 * 100U / 15U; }
-        break;
-    case SEQ_FX_RANGE_FOLD:
-        if (idx == 0U) { seq_note_name(s->p1, buf); *pct = (unsigned)s->p1 * 100U / 120U; }
-        else if (idx == 1U) { seq_note_name(s->p2, buf); *pct = (unsigned)s->p2 * 100U / 120U; }
-        else { strcpy(buf, s->p3 ? "Clamp" : "Fold"); *pct = s->p3 ? 100U : 0U; }
-        break;
-    case SEQ_FX_POLY_RATCH:
-        if (idx == 0U) { strcpy(buf, poly_ratio_names[s->p1 % 6U]); *pct = (s->p1 % 6U) * 20U; }
-        else if (idx == 1U) { static const char *const rm[3] = {"Flat","Up","Down"}; strcpy(buf, rm[s->p2 % 3U]); *pct = s->p2 * 50U; }
-        else { fmt_s(buf, (int)s->p3 - 12); *pct = (unsigned)s->p3 * 100U / 24U; }
-        break;
-    default: break;
+    static const char *const enums[] = {
+        "Off","On", "Chrom","Scale", "Close","Drop2","Open", "Fixed","Auto",
+        "Key","Bartok","Trit.", "Raw","Snap", "1/16","1/16.","1/8","1/8.","1/4","1/8T",
+        "Accel","Ritard", "Grace","Mord.","Trill","Slide", "Up","Down","Alt",
+        "Up","Down","UpDn","Conv","Rand", "1/8","1/16","1/16T","1/32",
+        "Fold","Clamp", "3:2","5:4","7:4","5:2","7:8","3:4", "Flat","Up","Down"
+    };
+    static const fx_pfmt_t tbl[SEQ_FX_TYPE_COUNT - 1][3] = {
+        /* TRANSP  */ { {FXF_S,   -24, 48, 0}, {FXF_S,  -2,  4, 0}, {FXF_ENUM, 0,  2, 100} },
+        /* HARM    */ { {FXF_S,   -12, 24, 0}, {FXF_PCT, 20, 0, 0}, {FXF_ENUM, 2,  2, 100} },
+        /* VLEAD   */ { {FXF_NOTE, 36, 48, 0}, {FXF_ENUM, 4, 3, 50},{FXF_ENUM, 7,  2, 100} },
+        /* NEGHARM */ { {FXF_ENUM,  9,  3,50}, {FXF_PCT,  0, 0, 0}, {FXF_ENUM,12,  2, 100} },
+        /* ECHO    */ { {FXF_ENUM, 14,  6,20}, {FXF_U,    0, 6, 0}, {FXF_S,   -12, 24,  0} },
+        /* BOUNCE  */ { {FXF_ENUM, 20,  2,75}, {FXF_U,    2, 5, 0}, {FXF_S,    -7, 14,  0} },
+        /* ORNAM   */ { {FXF_ENUM, 22,  4,33}, {FXF_PCT,  0, 0, 0}, {FXF_T,     2,  6,  0} },
+        /* STRUM   */ { {FXF_T,     0, 12, 0}, {FXF_ENUM,26, 3,50}, {FXF_PCT,   0,  0,  0} },
+        /* PHASE   */ { {FXF_B,     0,  8, 0}, {FXF_T,    0,24, 0}, {FXF_X,     0, 16,  0} },
+        /* ARP     */ { {FXF_ENUM, 29,  5,25}, {FXF_ENUM,34, 4,33}, {FXF_OCT,   1,  2,  0} },
+        /* CHANCE  */ { {FXF_PCT,   0,  0, 0}, {FXF_PCT,  0, 0, 0}, {FXF_T,     0, 10,  0} },
+        /* MASK    */ { {FXF_U,     0,  0, 0}, {FXF_U,    0,16, 0}, {FXF_U,     0, 15,  0} },
+        /* RANGE   */ { {FXF_NOTE,  0,120, 0}, {FXF_NOTE, 0,120,0}, {FXF_ENUM, 38,  2,100} },
+        /* POLYRAT */ { {FXF_ENUM, 40,  6,20}, {FXF_ENUM,46, 3,50}, {FXF_S,   -12, 24,  0} }
+    };
+    static const char *const sufs[6] = { "", "%", "t", "b", "x", " Oct" };
+
+    buf[0] = '-'; buf[1] = '-'; buf[2] = '\0'; *pct = 0;
+    if (s->type == SEQ_FX_OFF || s->type >= SEQ_FX_TYPE_COUNT || idx >= 3U) return;
+    uint8_t v = (idx == 0U) ? s->p1 : (idx == 1U) ? s->p2 : s->p3;
+    const fx_pfmt_t *f = &tbl[s->type - 1U][idx];
+    if (f->kind == FXF_S) {
+        fmt_s(buf, (int)v + f->a);
+        *pct = f->b ? (unsigned)v * 100U / f->b : 0U;
+    } else if (f->kind == FXF_NOTE) {
+        seq_note_name(v, buf);
+        *pct = (v > (uint8_t)f->a) ? (unsigned)(v - (uint8_t)f->a) * 100U / f->b : 0U;
+    } else if (f->kind == FXF_ENUM) {
+        uint8_t k = v % f->b;
+        strcpy(buf, enums[(uint8_t)f->a + k]);
+        *pct = (f->c == 75U) ? (k ? 100U : 25U) : (unsigned)k * f->c;
+    } else {
+        fmt_u(buf, v);
+        strcat(buf, sufs[f->kind - FXF_U]);
+        if (f->kind == FXF_PCT) *pct = (v > (uint8_t)f->a) ? (unsigned)(v - (uint8_t)f->a) : 0U;
+        else if (f->b == 0U) *pct = s->p2 ? (unsigned)v * 100U / s->p2 : 0U;
+        else *pct = (v > (uint8_t)f->a) ? (unsigned)(v - (uint8_t)f->a) * 100U / f->b : 0U;
     }
 }
 
@@ -437,6 +413,12 @@ SZ_FN void seq_fx_tick_lfos(void)
 
 /* ==================== 14 MUSICAL NON-DESTRUCTIVE MIDI FX PIPELINE ==================== */
 
+static SZ_NI void fx_emit(uint8_t trk, uint8_t n, uint8_t v, uint8_t g, uint16_t d, uint8_t tie, uint8_t acc)
+{
+    if (d == 0U) seq_core_emit_single_note(trk, n, v, g, tie, acc);
+    else seq_core_schedule_fx_note(trk, n, v, g, d);
+}
+
 SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, uint8_t vel,
                                uint8_t chord_inv, uint8_t gate_ticks, uint8_t tie, uint8_t accent)
 {
@@ -515,13 +497,9 @@ SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, ui
         for (uint8_t s = 0; s < SEQ_FX_SLOTS; ++s) {
             const seq_fx_slot_t *fx = &p->fx[s];
             switch (fx->type) {
-            case SEQ_FX_MASK: { /* Live Euclidean Gate */
-                uint8_t st = fx->p2 >= 2U ? fx->p2 : 8U;
-                uint8_t pu = fx->p1 <= st ? fx->p1 : st;
-                uint8_t idx = (uint8_t)((step_idx + st - (fx->p3 % st)) % st);
-                if ((((unsigned)idx * (unsigned)pu) % (unsigned)st) >= (unsigned)pu) return;
+            case SEQ_FX_MASK: /* Live Euclidean Gate */
+                if (!seq_gen_euclid_hit(step_idx, fx->p1, fx->p2 >= 2U ? fx->p2 : 8U, fx->p3)) return;
                 break;
-            }
             case SEQ_FX_CHANCE:
                 if (fx->p1 < 100U && (int)(fx_rng() % 100U) >= (int)fx->p1) return;
                 if (fx->p2 > human_pct) human_pct = fx->p2;
@@ -645,16 +623,14 @@ SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, ui
         for (uint8_t i = 0; i < total; ++i) {
             uint8_t idx = i;
             if (arp_mode == 1U) idx = (uint8_t)(total - 1U - i);
-            else if (arp_mode == 2U && total > 1U) idx = (i & 1U) ? (uint8_t)(total - 1U - (i >> 1)) : (i >> 1);
-            else if (arp_mode == 3U) idx = (i & 1U) ? (uint8_t)(total - 1U - (i >> 1)) : (i >> 1);
+            else if (arp_mode == 2U || arp_mode == 3U) idx = (i & 1U) ? (uint8_t)(total - 1U - (i >> 1)) : (i >> 1);
             else if (arp_mode == 4U) idx = (uint8_t)(fx_rng() % total);
             uint8_t base_n = notes[idx % cnt];
             uint8_t oct_add = (uint8_t)((idx / cnt) * 12U);
             uint8_t an = (uint8_t)clamp_i((int)base_n + (int)oct_add, 0, 127);
             uint16_t d = (uint16_t)(extra_delay + (uint16_t)i * step_t);
             uint8_t ag = (uint8_t)(step_t > 6U ? step_t - 4U : step_t);
-            if (d == 0U) seq_core_emit_single_note(track, an, vels[0], ag, 0U, accent && i == 0U);
-            else seq_core_schedule_fx_note(track, an, vels[0], ag, d);
+            fx_emit(track, an, vels[0], ag, d, 0U, accent && i == 0U);
         }
         return;
     }
@@ -695,8 +671,7 @@ SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, ui
             }
         }
 
-        if (d == 0U) seq_core_emit_single_note(track, notes[i], (uint8_t)nv, gate_ticks, tie, accent && i == 0U);
-        else seq_core_schedule_fx_note(track, notes[i], (uint8_t)nv, gate_ticks, d);
+        fx_emit(track, notes[i], (uint8_t)nv, gate_ticks, d, tie, accent && i == 0U);
 
         /* Tempo-synced Note Echoes */
         if (echo_reps > 0U && i < 3U) {

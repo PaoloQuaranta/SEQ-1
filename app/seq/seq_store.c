@@ -63,7 +63,7 @@ typedef struct {
     uint8_t  global_scale;
     uint8_t  active_scene;
     uint8_t  song_mode;
-    uint8_t  pad;
+    uint8_t  tag;          /* 0=User/Saved, 1=Pre-seeded Init, 2=Pre-seeded Demo */
     seq_track_meta_t trk[SEQ_TRACKS];
     uint8_t  align_pad[4]; /* Pad 156 -> 160 B so payload starts 32-byte cache-line aligned! */
 } seq_bank_hdr_t;
@@ -71,6 +71,7 @@ typedef struct {
 _Static_assert((sizeof(seq_bank_hdr_t) & 31U) == 0U, "seq_bank_hdr_t must be 32-byte aligned for JieLi icache_flush");
 
 static uint16_t bank_used_mask = 0;
+static uint8_t  bank_tag[SEQ_STORE_BANKS];
 static uint32_t glb_seq_num = 0;
 static uint8_t  glb_active_slot = 0;
 static int      last_flash_rc = 0;
@@ -292,7 +293,7 @@ static SZ_FN uint8_t load_globals_internal(uint8_t *out_last_bank)
     if (best->analog_r_src <= SEQ_TRACKS)    seq.analog_r_src = best->analog_r_src;
     if (best->pot_mode < SEQ_POT_MODE_COUNT) seq.pot_mode = best->pot_mode;
     seq.metronome = best->metronome ? 1U : 0U;
-    if (out_last_bank) *out_last_bank = (best->last_bank < SEQ_STORE_BANKS) ? best->last_bank : 0U;
+    if (out_last_bank) *out_last_bank = (best->last_bank < SEQ_STORE_BANKS) ? best->last_bank : 255U;
     seq_core_sync_audio_cfg();
     return 1U;
 }
@@ -331,8 +332,14 @@ static SZ_FN uint8_t verify_flash_bank_crc(uint8_t bank, seq_bank_hdr_t *out_hdr
 SZ_FN void seq_store_refresh_index(void)
 {
     uint16_t mask = 0;
+    seq_bank_hdr_t hdr;
     for (uint8_t b = 0; b < SEQ_STORE_BANKS; ++b) {
-        if (verify_flash_bank_crc(b, NULL)) mask |= (uint16_t)(1U << b);
+        if (verify_flash_bank_crc(b, &hdr)) {
+            mask |= (uint16_t)(1U << b);
+            bank_tag[b] = hdr.tag;
+        } else {
+            bank_tag[b] = 0U;
+        }
     }
     bank_used_mask = mask;
 }
@@ -343,7 +350,13 @@ uint8_t seq_store_bank_used(uint8_t bank)
     return (uint8_t)((bank_used_mask >> bank) & 1U);
 }
 
-SZ_FN int seq_store_save_bank(uint8_t bank)
+uint8_t seq_store_bank_tag(uint8_t bank)
+{
+    if (bank >= SEQ_STORE_BANKS) return 0;
+    return bank_tag[bank];
+}
+
+static SZ_FN int save_bank_internal(uint8_t bank, uint8_t tag)
 {
     last_flash_rc = 0;
     if (!flash_ready_for_bank(bank)) return -1;
@@ -399,6 +412,7 @@ SZ_FN int seq_store_save_bank(uint8_t bank)
     hdr.global_scale = seq.global_scale;
     hdr.active_scene = seq.active_scene;
     hdr.song_mode    = seq.song_mode;
+    hdr.tag          = tag;
     for (uint8_t t = 0; t < SEQ_TRACKS; ++t) {
         hdr.trk[t].channel    = seq.tracks[t].channel;
         hdr.trk[t].out_ports  = seq.tracks[t].out_ports;
@@ -412,8 +426,14 @@ SZ_FN int seq_store_save_bank(uint8_t bank)
 
     seq.active_bank = bank;
     bank_used_mask |= (uint16_t)(1U << bank);
+    bank_tag[bank] = tag;
     (void)seq_store_save_globals();
     return 0;
+}
+
+SZ_FN int seq_store_save_bank(uint8_t bank)
+{
+    return save_bank_internal(bank, 0U);
 }
 
 SZ_FN int seq_store_load_bank(uint8_t bank)
@@ -482,15 +502,25 @@ SZ_FN int seq_store_erase_bank(uint8_t bank)
         if (fm1_flash_erase(base + s * FM1_FLASH_SECTOR_BYTES) != FM1_FLASH_OK) return -2;
     }
     bank_used_mask &= (uint16_t)~(1U << bank);
+    bank_tag[bank] = 0U;
     return 0;
 }
 
 SZ_FN void seq_store_boot_load(void)
 {
     seq_store_refresh_index();
-    uint8_t last_bank = 0;
+    uint8_t last_bank = 255U;
     uint8_t has_glb = load_globals_internal(&last_bank);
-    if (has_glb && seq_store_bank_used(last_bank)) {
+    if (!has_glb && bank_used_mask == 0U && flash_ready_for_bank(0U)) {
+        /* First boot on empty Flash: pre-seed Bank 1 = Demo (user-overwritable) and start in blank Init! */
+        seq_core_load_demo();
+        (void)save_bank_internal(0U, 2U);
+        seq_core_init_blank();
+        seq.active_bank = 255U;
+        (void)seq_store_save_globals();
+        return;
+    }
+    if (has_glb && last_bank < SEQ_STORE_BANKS && seq_store_bank_used(last_bank)) {
         (void)seq_store_load_bank(last_bank);
     }
 }

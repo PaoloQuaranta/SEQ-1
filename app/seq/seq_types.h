@@ -90,13 +90,14 @@ enum seq_clock_src {
 };
 
 enum seq_gen_engine {
-    SEQ_GEN_OFF = 0,       /* Manual / Live Euclidean Ring */
+    SEQ_GEN_OFF = 0,       /* 0: Off (untouched pattern playback) */
     SEQ_GEN_CHANGE_RING,   /* 1: English Campanology (Plain Hunt/Bob/Grandsire/Rev) */
     SEQ_GEN_GRAMMAR,       /* 2: L-Systems & Motivic Grammar on user's cell */
     SEQ_GEN_SCHILLINGER,   /* 3: Schillinger Interference, Christoffel & Hocket */
     SEQ_GEN_TONNETZ,       /* 4: Neo-Riemannian Tonnetz & Harmonic Gravity */
     SEQ_GEN_COUNTER,       /* 5: Relational Counterpoint (Tintinnabuli / Contrary / Canon) */
     SEQ_GEN_PROCESS,       /* 6: Genetic Breed/Morph (Pat A<->B) & Reich Process Minimalism */
+    SEQ_GEN_EUCLID,        /* 7: Non-Destructive Euclidean Rhythm Engine */
     SEQ_GEN_COUNT
 };
 

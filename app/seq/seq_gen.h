@@ -35,7 +35,33 @@ void seq_gen_param_value(const seq_gen_cfg_t *g, uint8_t idx, char out[12], unsi
 /* Capture a live keyboard note into the track's motivic source cell (for Bells / Grammar)! */
 void seq_gen_capture_cell_note(uint8_t track, uint8_t note);
 
+/* Shared helpers for UI visualizers (Bells braid, Grammar cell, Euclidean ring, step visibility). */
+enum {
+    SEQ_VIS_PLAY_TRIG  = 1U << 0, /* Step fires rhythmically under active engine / FX mask */
+    SEQ_VIS_PLAY_PITCH = 1U << 1  /* Step's pitch/vel/oct is actually read & played */
+};
+
+void seq_gen_cr_permute(uint8_t order[8], uint8_t n, uint8_t method, uint8_t row_idx);
+void seq_gen_preset_step(uint8_t track, int delta);
+const seq_pattern_t *seq_gen_breed_parent_b(uint8_t track, char label[8]);
+const char *seq_gen_counter_follow_name(uint8_t mode);
+void seq_gen_get_motif_notes(uint8_t track, uint8_t n, uint8_t out_notes[16]);
+uint8_t seq_gen_get_pat_notes(uint8_t track, uint8_t max_n, uint8_t out_notes[16]);
+uint8_t seq_gen_euclid_hit(uint8_t step, uint8_t pulses, uint8_t steps, uint8_t rot);
+void seq_gen_eval_vis(uint8_t track, uint8_t steps, uint8_t out_vis[SEQ_MAX_STEPS]);
+
+/* Editable 2..8-step Grammar sequence helpers (packed into seq_gen_cfg_t with zero struct growth). */
+enum { SEQ_GRAM_OP_COUNT = 7 }; /* 0=Orig, 1=Rev, 2=Inv, 3=Trsp, 4=Half, 5=Orn, 6=Rest */
+uint8_t seq_gen_grammar_len(const seq_gen_cfg_t *g);
+uint8_t seq_gen_grammar_cell_raw(const seq_gen_cfg_t *g); /* 0 = All, else 2..16 */
+uint8_t seq_gen_grammar_cell_eff(uint8_t track);          /* Resolved effective cell size 2..16 */
+uint8_t seq_gen_grammar_op(const seq_gen_cfg_t *g, uint8_t slot);
+const char *seq_gen_grammar_op_name(uint8_t op);
+const char *seq_gen_grammar_op_short(uint8_t op);
+char seq_gen_grammar_op_char(uint8_t op);
+
 /* Helper queries for 2-pass scheduling & UI visualization. */
+uint8_t seq_gen_breed_vis_step(uint8_t track, const seq_pattern_t *pb, uint8_t pb_used, uint8_t s);
 uint8_t seq_gen_is_hocket(const seq_gen_cfg_t *g);
 int8_t  seq_gen_linked_source(const seq_gen_cfg_t *g); /* -1 if unlinked, else 0..15 */
 const char *seq_gen_link_rule_name(const seq_gen_cfg_t *g);

@@ -37,7 +37,6 @@ void seq_core_load_demo(void);
 void seq_core_clear_track(uint8_t track);
 void seq_core_clear_lane(uint8_t track, uint8_t lane);
 void seq_core_copy_pattern(uint8_t src_t, uint8_t src_p, uint8_t dst_t, uint8_t dst_p);
-void seq_core_apply_euclid(uint8_t track, uint8_t pulses, uint8_t steps, uint8_t rot);
 void seq_core_transform_pattern(uint8_t track, uint8_t op);
 void seq_core_reset_accum(uint8_t track);
 
