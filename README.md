@@ -166,5 +166,5 @@ Outputs in `build/release/`:
 
 ## License & Acknowledgments
 
-- **SEQ-1 Application Code:** GPLv3 with the FM1 SDK linking exception — see [LICENSE.md](LICENSE.md).
+- **SEQ-1 Application Code:** GNU GPLv3 ([LICENSE](LICENSE)) with the FM1 SDK linking exception ([GPL-LINKING-EXCEPTION.md](GPL-LINKING-EXCEPTION.md)).
 - **FM1 Binary SDK & Stock V15 Recovery:** Built on [m-vave/fm1_open](https://github.com/m-vave/fm1_open) V14 SDK; see [THIRD_PARTY.md](THIRD_PARTY.md) for applicable terms and notices.

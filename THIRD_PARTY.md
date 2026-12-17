@@ -1,6 +1,6 @@
 # Third-party notices
 
-Project-owned public APP sources: [GPLv3 with the FM1 SDK linking exception](LICENSE.md). Component licenses also apply to firmware and web builds that include those components.
+Project-owned public APP sources: [GPLv3](LICENSE) with the [FM1 SDK linking exception](GPL-LINKING-EXCEPTION.md). Component licenses also apply to firmware and web builds that include those components.
 
 | Component | Source / license |
 | --- | --- |
