@@ -76,8 +76,8 @@ static uint32_t glb_seq_num = 0;
 static uint8_t  glb_active_slot = 0;
 static int      last_flash_rc = 0;
 
-int seq_store_last_rc(void) { return last_flash_rc; }
-uint32_t seq_store_flash_kb(void) { return fm1_flash_size() >> 10; }
+SZ_FN int seq_store_last_rc(void) { return last_flash_rc; }
+SZ_FN uint32_t seq_store_flash_kb(void) { return fm1_flash_size() >> 10; }
 
 static SZ_FN uint32_t crc32_update(uint32_t crc, const void *data, size_t len)
 {
@@ -91,7 +91,7 @@ static SZ_FN uint32_t crc32_update(uint32_t crc, const void *data, size_t len)
     return crc;
 }
 
-static uint32_t expected_raw_bytes(void)
+static SZ_FN uint32_t expected_raw_bytes(void)
 {
     return (uint32_t)(sizeof(seq.tonnetz) +
                       sizeof(seq.energy) +
@@ -103,12 +103,12 @@ static uint32_t expected_raw_bytes(void)
                       (size_t)SEQ_TRACKS * (size_t)SEQ_PATTERNS * sizeof(seq_pattern_t));
 }
 
-static uint32_t bank_offset(uint8_t bank)
+static SZ_FN uint32_t bank_offset(uint8_t bank)
 {
     return BANK_BASE_OFF + (uint32_t)bank * BANK_STRIDE;
 }
 
-static uint8_t flash_ready_for_bank(uint8_t bank)
+static SZ_FN uint8_t flash_ready_for_bank(uint8_t bank)
 {
     if (bank >= SEQ_STORE_BANKS) return 0;
     return (fm1_flash_size() >= bank_offset(bank) + BANK_STRIDE) ? 1U : 0U;
@@ -344,13 +344,13 @@ SZ_FN void seq_store_refresh_index(void)
     bank_used_mask = mask;
 }
 
-uint8_t seq_store_bank_used(uint8_t bank)
+SZ_FN uint8_t seq_store_bank_used(uint8_t bank)
 {
     if (bank >= SEQ_STORE_BANKS) return 0;
     return (uint8_t)((bank_used_mask >> bank) & 1U);
 }
 
-uint8_t seq_store_bank_tag(uint8_t bank)
+SZ_FN uint8_t seq_store_bank_tag(uint8_t bank)
 {
     if (bank >= SEQ_STORE_BANKS) return 0;
     return bank_tag[bank];

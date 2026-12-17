@@ -60,7 +60,7 @@ FM1_AUDIO_CODE __attribute__((interrupt(""))) void fm1_audio_irq(void)
     if (used > statistics.peak_ticks) statistics.peak_ticks = used;
     ++statistics.blocks;
 }
-void fm1_audio_suspend(void)
+__attribute__((minsize)) void fm1_audio_suspend(void)
 {
     uint32_t flags = fm1_device_irq_save();
     if (mute_depth++ == 0) {
@@ -71,13 +71,13 @@ void fm1_audio_suspend(void)
     }
     fm1_device_irq_restore(flags);
 }
-void fm1_audio_resume(void)
+__attribute__((minsize)) void fm1_audio_resume(void)
 {
     uint32_t flags = fm1_device_irq_save();
     if (mute_depth && --mute_depth == 0) previous_valid = 0;
     fm1_device_irq_restore(flags);
 }
-int fm1_audio_start(void)
+__attribute__((minsize)) int fm1_audio_start(void)
 {
     if (initialized) return 0;
     uint32_t clock = fm1_device_clock();

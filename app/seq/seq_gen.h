@@ -45,6 +45,8 @@ void seq_gen_cr_permute(uint8_t order[8], uint8_t n, uint8_t method, uint8_t row
 void seq_gen_preset_step(uint8_t track, int delta);
 const seq_pattern_t *seq_gen_breed_parent_b(uint8_t track, char label[8]);
 const char *seq_gen_counter_follow_name(uint8_t mode);
+const char *seq_gen_pmode_name(const seq_gen_cfg_t *g);
+uint8_t seq_gen_grammar_span(uint8_t track);
 void seq_gen_get_motif_notes(uint8_t track, uint8_t n, uint8_t out_notes[16]);
 uint8_t seq_gen_get_pat_notes(uint8_t track, uint8_t max_n, uint8_t out_notes[16]);
 uint8_t seq_gen_euclid_hit(uint8_t step, uint8_t pulses, uint8_t steps, uint8_t rot);

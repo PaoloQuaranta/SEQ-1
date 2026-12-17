@@ -122,22 +122,25 @@ static const char *const note_names_12[12] = {
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
 };
 
-uint16_t    seq_div_ticks(uint8_t d)     { return div_ticks_tbl[d < SEQ_DIV_COUNT ? d : SEQ_DIV_1X]; }
-const char *seq_div_name(uint8_t d)      { return div_names[d < SEQ_DIV_COUNT ? d : SEQ_DIV_1X]; }
-const char *seq_dir_name(uint8_t d)      { return dir_names[d < SEQ_DIR_COUNT ? d : 0]; }
-const char *seq_lane_name(uint8_t l)     { return lane_names[l < SEQ_LANE_COUNT ? l : 0]; }
-const char *seq_chord_name(uint8_t c)    { return chord_tbl[c < SEQ_CHORD_COUNT ? c : 0].name; }
-const char *seq_scale_name(uint8_t s)    { return scale_tbl[s < SEQ_SCALE_COUNT ? s : 0].name; }
-const char *seq_dac_mode_name(uint8_t m) { return dac_mode_names[m < SEQ_DAC_MODE_COUNT ? m : 0]; }
-const char *seq_pot_mode_name(uint8_t m) { return pot_mode_names[m < SEQ_POT_MODE_COUNT ? m : 0]; }
-const char *seq_clk_src_name(uint8_t s)  { return clk_src_names[s < SEQ_CLK_SRC_COUNT ? s : 0]; }
-const char *seq_gen_name(uint8_t g)          { return gen_names[g < SEQ_GEN_COUNT ? g : 0]; }
-const char *seq_energy_curve_name(uint8_t c) { return energy_curve_names[c < 5U ? c : 0]; }
-const char *seq_groove_name(uint8_t g)       { return groove_names[g < 8U ? g : 0]; }
-const char *seq_mod_src_name(uint8_t s)      { return mod_src_names[s < SEQ_MSRC_COUNT ? s : 0]; }
-const char *seq_mod_dst_name(uint8_t d)      { return mod_dst_names[d < SEQ_MDST_COUNT ? d : 0]; }
+#define SZ_FN __attribute__((minsize))
+#define SZ_NI __attribute__((noinline, minsize))
 
-const char *seq_note_name(uint8_t note, char buf[5])
+SZ_FN uint16_t    seq_div_ticks(uint8_t d)     { return div_ticks_tbl[d < SEQ_DIV_COUNT ? d : SEQ_DIV_1X]; }
+SZ_FN const char *seq_div_name(uint8_t d)      { return div_names[d < SEQ_DIV_COUNT ? d : SEQ_DIV_1X]; }
+SZ_FN const char *seq_dir_name(uint8_t d)      { return dir_names[d < SEQ_DIR_COUNT ? d : 0]; }
+SZ_FN const char *seq_lane_name(uint8_t l)     { return lane_names[l < SEQ_LANE_COUNT ? l : 0]; }
+SZ_FN const char *seq_chord_name(uint8_t c)    { return chord_tbl[c < SEQ_CHORD_COUNT ? c : 0].name; }
+SZ_FN const char *seq_scale_name(uint8_t s)    { return scale_tbl[s < SEQ_SCALE_COUNT ? s : 0].name; }
+SZ_FN const char *seq_dac_mode_name(uint8_t m) { return dac_mode_names[m < SEQ_DAC_MODE_COUNT ? m : 0]; }
+SZ_FN const char *seq_pot_mode_name(uint8_t m) { return pot_mode_names[m < SEQ_POT_MODE_COUNT ? m : 0]; }
+SZ_FN const char *seq_clk_src_name(uint8_t s)  { return clk_src_names[s < SEQ_CLK_SRC_COUNT ? s : 0]; }
+SZ_FN const char *seq_gen_name(uint8_t g)          { return gen_names[g < SEQ_GEN_COUNT ? g : 0]; }
+SZ_FN const char *seq_energy_curve_name(uint8_t c) { return energy_curve_names[c < 5U ? c : 0]; }
+SZ_FN const char *seq_groove_name(uint8_t g)       { return groove_names[g < 8U ? g : 0]; }
+SZ_FN const char *seq_mod_src_name(uint8_t s)      { return mod_src_names[s < SEQ_MSRC_COUNT ? s : 0]; }
+SZ_FN const char *seq_mod_dst_name(uint8_t d)      { return mod_dst_names[d < SEQ_MDST_COUNT ? d : 0]; }
+
+SZ_NI const char *seq_note_name(uint8_t note, char buf[5])
 {
     if (note > 127U) note = 127U;
     const char *n = note_names_12[note % 12U];
@@ -155,8 +158,6 @@ const char *seq_note_name(uint8_t note, char buf[5])
     return buf;
 }
 
-#define SZ_FN __attribute__((minsize))
-
 static SZ_FN uint32_t rng_next(void)
 {
     uint32_t x = seq.rng_state;
@@ -168,7 +169,7 @@ static SZ_FN uint32_t rng_next(void)
     return x;
 }
 
-SZ_FN void seq_fmt_u(char *dst, unsigned val)
+SZ_NI void seq_fmt_u(char *dst, unsigned val)
 {
     char tmp[12]; unsigned n = 0;
     if (val == 0U) { dst[0] = '0'; dst[1] = '\0'; return; }
@@ -177,14 +178,14 @@ SZ_FN void seq_fmt_u(char *dst, unsigned val)
     dst[n] = '\0';
 }
 
-SZ_FN void seq_fmt_s(char *dst, int val)
+SZ_NI void seq_fmt_s(char *dst, int val)
 {
     if (val < 0) { *dst++ = '-'; seq_fmt_u(dst, (unsigned)(-val)); }
     else if (val > 0) { *dst++ = '+'; seq_fmt_u(dst, (unsigned)val); }
     else { dst[0] = '0'; dst[1] = '\0'; }
 }
 
-SZ_FN uint8_t seq_quantize_note(uint8_t note, uint8_t root, uint8_t scale_idx)
+SZ_NI uint8_t seq_quantize_note(uint8_t note, uint8_t root, uint8_t scale_idx)
 {
     if (scale_idx == 0U || scale_idx >= SEQ_SCALE_COUNT) return note;
     uint16_t mask = scale_tbl[scale_idx].mask;
@@ -199,7 +200,7 @@ SZ_FN uint8_t seq_quantize_note(uint8_t note, uint8_t root, uint8_t scale_idx)
     return note;
 }
 
-SZ_FN uint8_t seq_chord_notes(uint8_t root_note, uint8_t chord_inv, uint8_t out_notes[6])
+SZ_NI uint8_t seq_chord_notes(uint8_t root_note, uint8_t chord_inv, uint8_t out_notes[6])
 {
     uint8_t cid = chord_inv & 15U;
     uint8_t inv = (chord_inv >> 4) & 3U;
@@ -382,7 +383,7 @@ static SZ_FN void reset_track_runtime(uint8_t t)
     seq_gen_reset_rt(t);
 }
 
-void seq_core_reset_accum(uint8_t track)
+SZ_FN void seq_core_reset_accum(uint8_t track)
 {
     if (track >= SEQ_TRACKS) return;
     seq.tracks[track].accum_pitch = 0;
@@ -857,19 +858,19 @@ SZ_FN void seq_core_stop(void)
     release_all_notes(0);
 }
 
-void seq_core_play_toggle(void)
+SZ_FN void seq_core_play_toggle(void)
 {
     if (seq.playing) seq_core_stop();
     else seq_core_start(1U);
 }
 
-void seq_core_resync_lanes(void)
+SZ_FN void seq_core_resync_lanes(void)
 {
     for (uint8_t t = 0; t < SEQ_TRACKS; ++t) reset_track_runtime(t);
     seq_audio_reset_clock(seq.analog_r_src == 0U ? 1U : 0U);
 }
 
-void seq_core_panic(void)
+SZ_FN void seq_core_panic(void)
 {
     release_all_notes(1U);
 }
@@ -1086,7 +1087,7 @@ static SZ_FN void schedule_pending_trig(uint8_t track, uint8_t note, uint8_t vel
     }
 }
 
-void seq_core_send_cc(uint8_t track, uint8_t cc_num, uint8_t val)
+SZ_FN void seq_core_send_cc(uint8_t track, uint8_t cc_num, uint8_t val)
 {
     if (track >= SEQ_TRACKS) return;
     seq_track_t *tr = &seq.tracks[track];
@@ -1094,7 +1095,7 @@ void seq_core_send_cc(uint8_t track, uint8_t cc_num, uint8_t val)
     midi_tx_ports(tr->out_ports & 3U, cc, 3U);
 }
 
-void seq_core_send_aftertouch(uint8_t track, uint8_t val)
+SZ_FN void seq_core_send_aftertouch(uint8_t track, uint8_t val)
 {
     if (track >= SEQ_TRACKS) return;
     seq_track_t *tr = &seq.tracks[track];

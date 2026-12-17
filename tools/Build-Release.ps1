@@ -2,7 +2,7 @@
 # Builds SEQ-1 hardware firmware + branded WebMIDI Workbench and stages clean release files in build/release/.
 [CmdletBinding()]
 param(
-    [string]$Version = 'v0.3.0',
+    [string]$Version = 'v0.3.1',
     [string]$Toolchain = 'D:\FM1\build\tools\pi32',
     [string]$SourceUrl = 'https://github.com/PaoloQuaranta/SEQ-1'
 )

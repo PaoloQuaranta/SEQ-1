@@ -93,10 +93,7 @@ enum ui_confirm_id {
     CONFIRM_INIT_BLANK,
     CONFIRM_CLEAR_TRACK,
     CONFIRM_CLEAR_LANE,
-    CONFIRM_STORE_SCENE,
     CONFIRM_CLEAR_FX,
-    CONFIRM_RESET_ACCUM,
-    CONFIRM_UNLINK,
     CONFIRM_BLE_DISCONNECT,
     CONFIRM_SAVE_BANK,
     CONFIRM_LOAD_BANK,
@@ -175,6 +172,7 @@ UI_FN int col16_x(uint8_t s) { return 12 + s * 13 + (s >> 2) * 2; }
 UI_FN char *sb_s(char *p, const char *s) { while (*s) *p++ = *s++; *p = '\0'; return p; }
 UI_FN char *sb_u(char *p, unsigned v) { seq_fmt_u(p, v); while (*p) ++p; return p; }
 UI_FN char *sb_i(char *p, int v) { seq_fmt_s(p, v); while (*p) ++p; return p; }
+UI_FN void fmt_pct(char *dst, unsigned v) { sb_s(sb_u(dst, v), "%"); }
 
 UI_FN void set_toast(const char *msg)
 {
@@ -240,8 +238,10 @@ UI_FN void draw_px_aa(int x, int y, uint16_t col, unsigned a)
     *p = blend565(*p, col, a);
 }
 
-UI_FN void draw_rect(int x, int y, int w, int h, uint16_t col)
+UI_FN void draw_rect_4(int x, int y, uint32_t wh, uint16_t col)
 {
+    int w = (int)(int16_t)(wh >> 16);
+    int h = (int)(int16_t)(wh & 0xFFFFU);
     if (w <= 0 || h <= 0) return;
     int x0 = x < 0 ? 0 : x;
     int x1 = x + w > (int)FM1_SCREEN_WIDTH ? (int)FM1_SCREEN_WIDTH : x + w;
@@ -253,11 +253,63 @@ UI_FN void draw_rect(int x, int y, int w, int h, uint16_t col)
         for (int c = x0; c < x1; ++c) *row++ = col;
     }
 }
+#define PK_WH(w, h) ((((uint32_t)(uint16_t)(w)) << 16) | (uint16_t)(h))
+#define draw_rect(x, y, w, h, col) draw_rect_4((x), (y), PK_WH((w), (h)), (col))
+
+UI_FN uint8_t pat_has_notes(const seq_pattern_t *p)
+{
+    uint8_t len = p->lanes[SEQ_LANE_TRIG].length ? p->lanes[SEQ_LANE_TRIG].length : 16U;
+    for (uint8_t i = 0; i < len; ++i) if (p->trig[i].flags & SEQ_TRIG_ACTIVE) return 1U;
+    return 0U;
+}
+
+UI_FN uint8_t trk_has_source(uint8_t t)
+{
+    if (t >= SEQ_TRACKS) return 0U;
+    const seq_pattern_t *p = seq_track_pat(t);
+    return (p->gen.engine != SEQ_GEN_OFF || pat_has_notes(p)) ? 1U : 0U;
+}
+
+UI_FN uint8_t arp_src_empty(void)
+{
+    const seq_gen_cfg_t *g = &seq_track_pat(ui.track)->gen;
+    if (g->engine == SEQ_GEN_COUNTER || (g->engine == SEQ_GEN_SCHILLINGER && g->submode == 1U))
+        return trk_has_source(g->p1 % SEQ_TRACKS) ? 0U : 1U;
+    if (g->engine == SEQ_GEN_PROCESS && g->submode == 0U)
+        return pat_has_notes(seq_gen_breed_parent_b(ui.track, NULL)) ? 0U : 1U;
+    return 0U;
+}
+
+UI_FN uint8_t mod_src_empty(const seq_mod_route_t *mr)
+{
+    if (mr->src_sig == SEQ_MSRC_OFF || mr->src_track >= SEQ_TRACKS) return 0U;
+    if (mr->src_sig == SEQ_MSRC_LFO1) return (seq_track_pat(mr->src_track)->lfo[0].depth == 0U) ? 1U : 0U;
+    return trk_has_source(mr->src_track) ? 0U : 1U;
+}
+
+UI_FN uint8_t live_pitch_idx(const seq_track_t *tr, const seq_pattern_t *p,
+                             uint8_t s, uint8_t play_s, uint8_t phased)
+{
+    uint8_t plen = p->lanes[SEQ_LANE_PITCH].length ? p->lanes[SEQ_LANE_PITCH].length : 1U;
+    if (!phased || ui.held_step == s) return (uint8_t)(s % plen);
+    uint8_t cur_p = (uint8_t)(tr->rt[SEQ_LANE_PITCH].step % plen);
+    if (s == play_s) return cur_p;
+    int dt = (int)s - (int)play_s;
+    int t_tk = (int)seq_div_ticks(p->lanes[SEQ_LANE_TRIG].div);
+    int p_tk = (int)seq_div_ticks(p->lanes[SEQ_LANE_PITCH].div);
+    int dp = (dt * t_tk) / (p_tk ? p_tk : 1);
+    if (p->lanes[SEQ_LANE_PITCH].dir == SEQ_DIR_REV) dp = -dp;
+    int idx = ((int)cur_p + dp) % (int)plen;
+    if (idx < 0) idx += (int)plen;
+    return (uint8_t)idx;
+}
 
 /* Soft anti-aliased rounded card (radius = 3px with soft AA corners). */
-UI_FN void draw_card(int x, int y, int w, int h, uint16_t col)
+UI_FN void draw_card_4(int x, int y, uint32_t wh, uint16_t col)
 {
-    if (w < 6 || h < 6) { draw_rect(x, y, w, h, col); return; }
+    int w = (int)(int16_t)(wh >> 16);
+    int h = (int)(int16_t)(wh & 0xFFFFU);
+    if (w < 6 || h < 6) { draw_rect_4(x, y, wh, col); return; }
     if (y + h <= (int)band_top || y >= (int)(band_top + BAND_ROWS)) return;
     draw_rect(x + 2, y, w - 4, 1, col);
     draw_rect(x + 1, y + 1, w - 2, 1, col);
@@ -270,18 +322,25 @@ UI_FN void draw_card(int x, int y, int w, int h, uint16_t col)
     draw_px_aa(x, y + h - 2, col, 1U); draw_px_aa(x + w - 1, y + h - 2, col, 1U);
     draw_px_aa(x + 1, y + h - 1, col, 1U); draw_px_aa(x + w - 2, y + h - 1, col, 1U);
 }
+#define draw_card(x, y, w, h, col) draw_card_4((x), (y), PK_WH((w), (h)), (col))
 
-UI_FN void draw_outline(int x, int y, int w, int h, uint16_t col)
+UI_FN void draw_outline_4(int x, int y, uint32_t wh, uint16_t col)
 {
-    if (w < 4 || h < 4) return;
+    int w = (int)(int16_t)(wh >> 16);
+    int h = (int)(int16_t)(wh & 0xFFFFU);
+    if (w < 3 || h < 3) { draw_rect_4(x, y, wh, col); return; }
     if (y + h <= (int)band_top || y >= (int)(band_top + BAND_ROWS)) return;
-    draw_rect(x + 2, y, w - 4, 1, col);
-    draw_rect(x + 2, y + h - 1, w - 4, 1, col);
-    draw_rect(x, y + 2, 1, h - 4, col);
-    draw_rect(x + w - 1, y + 2, 1, h - 4, col);
-    draw_px_aa(x + 1, y + 1, col, 2U); draw_px_aa(x + w - 2, y + 1, col, 2U);
-    draw_px_aa(x + 1, y + h - 2, col, 2U); draw_px_aa(x + w - 2, y + h - 2, col, 2U);
+    int r = (w >= 4 && h >= 4) ? 2 : 0;
+    draw_rect(x + r, y, w - r * 2, 1, col);
+    draw_rect(x + r, y + h - 1, w - r * 2, 1, col);
+    draw_rect(x, y + r, 1, h - r * 2, col);
+    draw_rect(x + w - 1, y + r, 1, h - r * 2, col);
+    if (r) {
+        draw_px_aa(x + 1, y + 1, col, 2U); draw_px_aa(x + w - 2, y + 1, col, 2U);
+        draw_px_aa(x + 1, y + h - 2, col, 2U); draw_px_aa(x + w - 2, y + h - 2, col, 2U);
+    }
 }
+#define draw_outline(x, y, w, h, col) draw_outline_4((x), (y), PK_WH((w), (h)), (col))
 
 UI_FN void draw_line(int x0, int y0, int x1, int y1, uint16_t col)
 {
@@ -544,15 +603,16 @@ UI_FN void render_home_matrix(void)
             uint8_t plays = (vmap[s] & SEQ_VIS_PLAY_TRIG) ? 1U : 0U;
             uint8_t pat_on = (s < tlen && (p->trig[s].flags & SEQ_TRIG_ACTIVE)) ? 1U : 0U;
             uint8_t is_ph = (seq.playing && (ph % vis) == s) ? 1U : 0U;
-            if (plays) {
+            if (plays || pat_on) {
                 uint8_t v = p->vel[s % (p->lanes[SEQ_LANE_VEL].length ? p->lanes[SEQ_LANE_VEL].length : 1U)];
                 int bh = 3 + (v * 8) / 127;
-                draw_rect(sx0, y + 13 - bh, sw, bh, is_ph ? C_TEXT : base_tc);
-            } else if (pat_on) {
-                /* Pattern step currently excluded by generator / FX mask -> low alpha! */
-                uint8_t v = p->vel[s % (p->lanes[SEQ_LANE_VEL].length ? p->lanes[SEQ_LANE_VEL].length : 1U)];
-                int bh = 3 + (v * 8) / 127;
-                draw_rect(sx0, y + 13 - bh, sw, bh, is_ph ? C_DIM : dim565(base_tc, row_bg));
+                if (plays && !pat_on) {
+                    /* Non-destructive live generated step -> hollow lilac outline! */
+                    draw_outline(sx0, y + 13 - bh, sw, bh, is_ph ? C_TEXT : (tr->muted ? C_MUTED : C_LILAC));
+                } else {
+                    uint16_t bc = plays ? (is_ph ? C_TEXT : base_tc) : (is_ph ? C_DIM : dim565(base_tc, row_bg));
+                    draw_rect(sx0, y + 13 - bh, sw, bh, bc);
+                }
             } else {
                 draw_rect(sx0, y + 11, sw, 2, is_ph ? C_TEXT : C_SLOT);
             }
@@ -580,7 +640,7 @@ UI_FN void render_home_matrix(void)
 
     char v1[8], v2[8], v3[8];
     fmt_bpm(v1, seq.bpm_x10);
-    fmt_uint(v2, seq.swing); strcat(v2, "%");
+    fmt_pct(v2, seq.swing);
     fmt_uint(v3, (unsigned)seq.tracks[ui.track].channel + 1U);
     draw_param_tile(0, "Tempo", v1, (unsigned)(seq.bpm_x10 - 200U) * 100U / 2800U, C_MINT);
     draw_param_tile(1, "Swing", v2, (unsigned)(seq.swing - 50U) * 4U, C_SKY);
@@ -621,20 +681,14 @@ UI_FN void render_home_song(void)
         if (sr->bars == 0U) {
             ds(44, ry + 4, "-- End --", live ? C_BG : C_MUTED);
         } else {
-            char scb[10] = "Scn "; fmt_uint(scb + 4, (unsigned)sr->scene + 1U);
+            char scb[10]; sb_u(sb_s(scb, "Scn "), (unsigned)sr->scene + 1U);
             draw_card(42, ry + 3, 52, 16, live ? C_BG : C_SLOT);
             dsc(68, ry + 4, scb, live ? C_MINT : C_SKY);
 
             /* Proportional bar indicator + numeric count (or live bar progress!). */
             char bb[10];
-            if (live) {
-                fmt_uint(bb, (unsigned)seq.song_bar + 1U);
-                strcat(bb, "/");
-                fmt_uint(bb + strlen(bb), sr->bars);
-            } else {
-                fmt_uint(bb, sr->bars);
-                strcat(bb, "b");
-            }
+            if (live) sb_u(sb_s(sb_u(bb, (unsigned)seq.song_bar + 1U), "/"), sr->bars);
+            else sb_s(sb_u(bb, sr->bars), "b");
             ds(108, ry + 4, bb, live ? C_BG : C_TEXT);
             int bw = clamp_i((sr->bars * 24) / 16, 4, 24);
             draw_rect(136, ry + 9, bw, 4, live ? C_BG : C_AMBER);
@@ -683,11 +737,11 @@ UI_FN void render_seq_steps(void)
     uint8_t eff_lane = is_note ? SEQ_LANE_TRIG : ui.lane;
     seq_lane_hdr_t *lh = &p->lanes[eff_lane];
     uint16_t tc = track_colors[ui.track];
-    uint8_t sel_held = (ui.prev_buttons & (1U << BTN_SEL)) ? 1U : 0U;
+    uint8_t glo_held = (ui.prev_buttons & (1U << BTN_GLO)) ? 1U : 0U;
 
     draw_top_bar("Sequence", 0, 2);
 
-    /* 6 Spacious Lane Tabs (Note merges Trig + Pitch; SEL reveals Trig params!). */
+    /* 6 Spacious Lane Tabs (Note merges Trig + Pitch; GLO reveals Trig params!). */
     static const char *const lane_tabs[6] = {"Note","Vel","Oct","ModA","ModB","Aux"};
     static const uint8_t tab_x[6] = { 3, 43, 79, 115, 159, 203 };
     static const uint8_t tab_w[6] = { 38, 34, 34, 42, 42, 34 };
@@ -705,28 +759,36 @@ UI_FN void render_seq_steps(void)
     /* Airy Step Metadata Header (y = 45..58). */
     uint8_t base = (uint8_t)(ui.step_page * 16U);
     uint8_t edit_s = ui.held_step < SEQ_MAX_STEPS ? ui.held_step : ui.cursor;
-    uint8_t plen = p->lanes[SEQ_LANE_PITCH].length ? p->lanes[SEQ_LANE_PITCH].length : 1U;
-    uint8_t edit_ps = (uint8_t)(edit_s % plen);
-    char sinfo[24] = "Step ";
-    fmt_uint(sinfo + 5, (unsigned)edit_s + 1U);
-    strcat(sinfo, "  ");
-    char nb[5]; seq_note_name(p->pitch[edit_ps].note, nb);
-    strcat(sinfo, nb);
+    uint8_t is_euc_trig = (is_note && p->gen.engine == SEQ_GEN_EUCLID) ? 1U : 0U;
+    uint8_t eff_len = is_euc_trig ? (uint8_t)clamp_i(p->gen.p2, 2, 32) : lh->length;
+    uint8_t play_s = is_euc_trig ? (uint8_t)((tr->gen_rt.sch_step + eff_len - 1U) % eff_len) : tr->rt[eff_lane].step;
+    uint8_t phased = (seq.playing && is_note && !is_euc_trig &&
+                      (p->lanes[SEQ_LANE_PITCH].length != lh->length ||
+                       p->lanes[SEQ_LANE_PITCH].div != lh->div ||
+                       p->lanes[SEQ_LANE_PITCH].dir != lh->dir ||
+                       p->lanes[SEQ_LANE_PITCH].phase != lh->phase)) ? 1U : 0U;
+    uint8_t edit_ps = live_pitch_idx(tr, p, edit_s, play_s, phased);
+    char sinfo[24], nb[5];
+    seq_note_name(p->pitch[edit_ps].note, nb);
+    sb_s(sb_s(sb_u(sb_s(sinfo, "Step "), (unsigned)edit_s + 1U), "  "), nb);
     ds(6, 45, sinfo, ui.held_step < SEQ_MAX_STEPS ? C_AMBER : C_TEXT);
 
     if (p->pitch[edit_ps].chord_inv & 15U) {
         ds(74, 45, seq_chord_name(p->pitch[edit_ps].chord_inv & 15U), C_LILAC);
     }
 
-    if (is_note && sel_held) {
-        dsr(198, 45, "SEL: Trig", C_AMBER);
+    if (is_note && glo_held) {
+        dsr(198, 45, "GLO: Trig", C_AMBER);
+    } else if (ui.held_step < SEQ_MAX_STEPS) {
+        dsr(198, 45, "P-LOCK", C_AMBER);
     } else if (seq.recording && !seq.playing) {
         dsr(198, 45, "STEP REC", C_CORAL);
+    } else if (p->gen.engine != SEQ_GEN_OFF) {
+        char gi[18]; sb_s(sb_s(gi, "Gen:"), seq_gen_name(p->gen.engine));
+        dsr(198, 45, gi, C_LILAC);
     } else {
-        char linfo[18] = "Len ";
-        fmt_uint(linfo + 4, lh->length);
-        strcat(linfo, " / ");
-        strcat(linfo, seq_div_name(lh->div));
+        char linfo[18];
+        sb_s(sb_s(sb_u(sb_s(linfo, "Len "), lh->length), " / "), seq_div_name(lh->div));
         dsr(198, 45, linfo, C_DIM);
     }
 
@@ -738,9 +800,6 @@ UI_FN void render_seq_steps(void)
     /* 16-Step Minimal High-Contrast Graphic Stage (y = 61..183). */
     const int sy = 61;
     const int sh = 122;
-    uint8_t is_euc_trig = (is_note && p->gen.engine == SEQ_GEN_EUCLID) ? 1U : 0U;
-    uint8_t eff_len = is_euc_trig ? (uint8_t)clamp_i(p->gen.p2, 2, 32) : lh->length;
-    uint8_t play_s = is_euc_trig ? (uint8_t)((tr->gen_rt.sch_step + eff_len - 1U) % eff_len) : tr->rt[eff_lane].step;
     uint8_t tlen = p->lanes[SEQ_LANE_TRIG].length ? p->lanes[SEQ_LANE_TRIG].length : 1U;
     uint8_t vmap[SEQ_MAX_STEPS];
     seq_gen_eval_vis(ui.track, SEQ_MAX_STEPS, vmap);
@@ -783,59 +842,68 @@ UI_FN void render_seq_steps(void)
         if (is_note) {
             seq_trig_step_t *st = &p->trig[s];
             uint8_t pat_on = (s < lh->length && (st->flags & SEQ_TRIG_ACTIVE)) ? 1U : 0U;
-            uint8_t ps_i = (uint8_t)(s % plen);
+            uint8_t ps_i = live_pitch_idx(tr, p, s, play_s, phased);
             uint8_t notes[6];
             uint8_t cnt = seq_chord_notes(p->pitch[ps_i].note, p->pitch[ps_i].chord_inv, notes);
             int root_y = sy + sh - 12 - clamp_i(((int)notes[0] - 24) * (sh - 24) / 72, 0, sh - 24);
 
-            if (plays_t || pat_on) {
-                uint16_t raw_bc = is_ph ? C_TEXT : (pat_on && (st->flags & SEQ_TRIG_ACCENT)) ? C_AMBER : tc;
+            if (plays_t && !pat_on) {
+                /* Non-destructive live generated step -> dashed lilac stem + hollow outline note! */
+                uint16_t gc = is_ph ? C_TEXT : C_LILAC;
+                uint16_t sc = alpha565(gc, well, 120U);
+                for (int dy = sy + sh - 7; dy > root_y + 7; dy -= 5) draw_rect(sx + 5, dy - 1, 2, 2, sc);
+                draw_outline(sx + 1, root_y, 10, 7, gc);
+                draw_outline(sx + 3, sy + 2, 6, 3, gc);
+            } else if (pat_on) {
+                uint16_t raw_bc = is_ph ? C_TEXT : (st->flags & SEQ_TRIG_ACCENT) ? C_AMBER : tc;
                 uint16_t bc = plays_t ? raw_bc : dim565(raw_bc, well);
 
-                /* Subtle vertical stem from bottom up toward root note (scaled by prob) = instant rhythm visibility! */
+                /* Subtle vertical stem from bottom up toward root note (scaled by prob). */
                 int stem_max = (sy + sh - 6) - (root_y + 7);
                 if (stem_max > 2) {
-                    int sh_p = pat_on ? (stem_max * (int)st->prob) / 100 : stem_max;
+                    int sh_p = (stem_max * (int)st->prob) / 100;
                     if (sh_p < 2) sh_p = 2;
-                    uint16_t stem_c = alpha565(bc, well, plays_t ? 115U : 50U);
-                    draw_rect(sx + 5, sy + sh - 6 - sh_p, 2, sh_p, stem_c);
+                    draw_rect(sx + 5, sy + sh - 6 - sh_p, 2, sh_p, alpha565(bc, well, plays_t ? 115U : 50U));
                 }
 
-                /* Chord voices + Root pitch block! */
+                /* Baked/manual chord voices + solid root pitch block! */
                 for (uint8_t c = cnt; c > 0U; --c) {
                     uint8_t idx = (uint8_t)(c - 1U);
                     int py = sy + sh - 12 - clamp_i(((int)notes[idx] - 24) * (sh - 24) / 72, 0, sh - 24);
                     uint16_t nc = (idx == 0U) ? bc : (plays_t ? (is_ph ? C_TEXT : C_LILAC) : dim565(C_LILAC, well));
                     draw_card(sx + 1, py, 10, 7, nc);
+                    if (idx == 0U && p->gen.engine != SEQ_GEN_OFF && plays_t && !plays_p)
+                        draw_outline(sx + 1, py, 10, 7, C_LILAC);
                 }
 
-                if (plays_t && !pat_on) {
-                    /* Live generated hit (not in raw pattern) -> lilac top cap! */
-                    draw_rect(sx + 2, sy + 3, 8, 2, C_LILAC);
-                } else if (pat_on) {
-                    uint8_t gate = st->gate ? st->gate : 12U;
-                    int gw = clamp_i((gate * 8) / 48, 2, 8);
-                    draw_rect(sx + 2, sy + 3, gw, 2, plays_t ? C_SKY : dim565(C_SKY, well));
-                    if (st->flags & SEQ_TRIG_TIE)
-                        draw_rect(sx + 10, root_y + 2, 6, 3, plays_t ? C_SKY : dim565(C_SKY, well));
-                    uint8_t r = seq_trig_ratchet(st->flags);
-                    if (r > 1U) {
-                        uint16_t rc = plays_t ? C_TEXT : dim565(C_TEXT, well);
-                        for (uint8_t d = 0; d < r && d < 5U; ++d) fill_circle(sx + 6, sy + 9 + d * 5, 1, rc);
-                    }
-                    if (st->micro != 0) {
-                        int mx = sx + 5 + clamp_i(st->micro / 3, -3, 3);
-                        draw_rect(mx, sy + sh - 3, 2, 2, plays_t ? C_AMBER : dim565(C_AMBER, well));
-                    }
+                uint8_t gate = st->gate ? st->gate : 12U;
+                int gw = clamp_i((gate * 8) / 48, 2, 8);
+                draw_rect(sx + 2, sy + 3, gw, 2, plays_t ? C_SKY : dim565(C_SKY, well));
+                if (st->flags & SEQ_TRIG_TIE)
+                    draw_rect(sx + 10, root_y + 2, 6, 3, plays_t ? C_SKY : dim565(C_SKY, well));
+                uint8_t r = seq_trig_ratchet(st->flags);
+                if (r > 1U) {
+                    uint16_t rc = plays_t ? C_TEXT : dim565(C_TEXT, well);
+                    for (uint8_t d = 0; d < r && d < 5U; ++d) fill_circle(sx + 6, sy + 9 + d * 5, 1, rc);
                 }
+                if (st->micro != 0) {
+                    int mx = sx + 5 + clamp_i(st->micro / 3, -3, 3);
+                    draw_rect(mx, sy + sh - 3, 2, 2, plays_t ? C_AMBER : dim565(C_AMBER, well));
+                }
+            } else if (ui.held_step == s && ui.held_step_edited) {
+                /* Pending P-lock note on empty held step -> amber preview until release! */
+                draw_outline(sx + 1, root_y, 10, 7, C_AMBER);
             } else {
                 /* Inactive step: faint pitch guide tick so tuning K1 Note previews visually! */
                 draw_rect(sx + 3, root_y + 2, 6, 2, C_LINE);
             }
         } else {
-            /* Universal Active-Step Indicator Cap at top of every non-Note lane (Vel/Oct/ModA/ModB/Aux)! */
-            if (plays_t) {
-                uint16_t cap_c = !trig_on ? C_LILAC : ((p->trig[ts].flags & SEQ_TRIG_ACCENT) ? C_AMBER : tc);
+            /* Universal Active-Step Indicator Cap: solid = baked/manual, hollow lilac = live generated! */
+            uint8_t gen_only = (plays_t && !trig_on) ? 1U : 0U;
+            if (gen_only) {
+                draw_outline(sx + 2, sy + 2, 8, 3, is_ph ? C_TEXT : C_LILAC);
+            } else if (plays_t) {
+                uint16_t cap_c = (p->trig[ts].flags & SEQ_TRIG_ACCENT) ? C_AMBER : tc;
                 draw_rect(sx + 2, sy + 2, 8, 3, is_ph ? C_TEXT : cap_c);
             } else if (trig_on) {
                 draw_rect(sx + 2, sy + 2, 8, 3, dim565(tc, well));
@@ -844,17 +912,27 @@ UI_FN void render_seq_steps(void)
             if (ui.lane == SEQ_LANE_VEL) {
                 int bh = clamp_i((p->vel[s] * (sh - 16)) / 127, 6, sh - 16);
                 uint16_t raw_v = is_ph ? C_TEXT : (p->vel[s] > 105 ? C_CORAL : p->vel[s] > 75 ? C_AMBER : C_SKY);
-                uint8_t active_s = (plays_t && plays_p) ? 1U : 0U;
-                draw_card(sx + 2, sy + sh - 5 - bh, 8, bh, active_s ? raw_v : dim565(raw_v, well));
+                if (gen_only) {
+                    draw_outline(sx + 2, sy + sh - 5 - bh, 8, bh, is_ph ? C_TEXT : C_LILAC);
+                } else {
+                    uint8_t active_s = (plays_t && plays_p) ? 1U : 0U;
+                    draw_card(sx + 2, sy + sh - 5 - bh, 8, bh, active_s ? raw_v : dim565(raw_v, well));
+                }
             } else if (ui.lane == SEQ_LANE_OCT) {
                 int mid = sy + sh / 2 + 2;
                 draw_rect(sx + 1, mid, 10, 1, C_LINE);
                 int oct = p->oct[s];
-                uint16_t oc = (oct > 0) ? (is_ph ? C_TEXT : C_SKY) : (is_ph ? C_TEXT : C_LILAC);
-                if (!(plays_t && plays_p)) oc = dim565(oc, well);
-                if (oct > 0) draw_card(sx + 2, mid - oct * 16, 8, oct * 16, oc);
-                else if (oct < 0) draw_card(sx + 2, mid + 2, 8, (-oct) * 16, oc);
-                else fill_circle(sx + 6, mid, 1, (plays_t && plays_p) ? C_DIM : C_MUTED);
+                uint16_t oc = gen_only ? (is_ph ? C_TEXT : C_LILAC)
+                                       : ((oct > 0) ? (is_ph ? C_TEXT : C_SKY) : (is_ph ? C_TEXT : C_LILAC));
+                if (!gen_only && !(plays_t && plays_p)) oc = dim565(oc, well);
+                if (oct != 0) {
+                    int oy = (oct > 0) ? (mid - oct * 16) : (mid + 2);
+                    int oh = (oct > 0 ? oct : -oct) * 16;
+                    if (gen_only) draw_outline(sx + 2, oy, 8, oh, oc);
+                    else draw_card(sx + 2, oy, 8, oh, oc);
+                } else {
+                    fill_circle(sx + 6, mid, 1, (plays_t && plays_p) ? C_DIM : C_MUTED);
+                }
             } else if (ui.lane == SEQ_LANE_MODA || ui.lane == SEQ_LANE_MODB) {
                 uint8_t mv = (ui.lane == SEQ_LANE_MODA) ? p->moda[s] : p->modb[s];
                 if (mv <= 127U) {
@@ -892,15 +970,15 @@ UI_FN void render_seq_steps(void)
         }
     }
 
-    /* Clean unabbreviated bottom parameter tiles! On Note lane, holding SEL flips to Trig params! */
+    /* Clean unabbreviated bottom parameter tiles! On Note lane, holding GLO flips to Trig params! */
     char v1[10], v2[10], v3[10], v4[10];
     if (is_note) {
-        if (sel_held) {
+        if (glo_held) {
             seq_trig_step_t *st = &p->trig[edit_s];
             uint8_t gate = st->gate ? st->gate : 12U;
             uint8_t ratch = seq_trig_ratchet(st->flags);
             fmt_uint(v1, gate);
-            fmt_uint(v2, st->prob); strcat(v2, "%");
+            fmt_pct(v2, st->prob);
             v3[0] = (char)('0' + ratch); v3[1] = 'x'; v3[2] = '\0';
             fmt_int(v4, st->micro);
             draw_param_tile(0, "Gate", v1, gate * 100U / 96U, tc);
@@ -1054,7 +1132,7 @@ UI_FN void render_edit_kbd(void)
     char rn[5]; seq_note_name((uint8_t)(60U + seq.global_root), rn);
     rn[strlen(rn) - 1U] = '\0';
     char sc_line[24];
-    strcpy(sc_line, rn); strcat(sc_line, " "); strcat(sc_line, seq_scale_name(seq.global_scale));
+    sb_s(sb_s(sb_s(sc_line, rn), " "), seq_scale_name(seq.global_scale));
     ds(116, 80, sc_line, C_DIM);
 
     if (seq.recording) {
@@ -1105,9 +1183,8 @@ UI_FN void do_bake_current_track(void)
     uint8_t n = seq_gen_bake_track(ui.track, bake_lens[ui.bake_len_idx & 3U], ui.bake_keep);
     if (n > 0U) {
         ui.last_bake_ms = now ? now : 1U;
-        char msg[26] = "Baked ";
-        fmt_uint(msg + 6, n);
-        strcat(msg, ui.bake_keep ? " (Keep)" : " -> SEQ");
+        char msg[26];
+        sb_s(sb_u(sb_s(msg, "Baked "), n), ui.bake_keep ? " (Keep)" : " -> SEQ");
         set_toast(msg);
     } else {
         set_toast("Enable Engine First");
@@ -1128,17 +1205,14 @@ UI_FN void open_confirm(uint8_t id, const char *title, const char *sub)
 UI_FN void set_toast_num(const char *pre, unsigned n)
 {
     char m[26];
-    strncpy(m, pre, 20U); m[20] = '\0';
-    fmt_uint(m + strlen(m), n);
+    sb_u(sb_s(m, pre), n);
     set_toast(m);
 }
 
 UI_FN void open_confirm_num(uint8_t id, const char *pre, unsigned n, const char *sub)
 {
     char t[28];
-    strncpy(t, pre, 20U); t[20] = '\0';
-    fmt_uint(t + strlen(t), n);
-    strcat(t, "?");
+    sb_s(sb_u(sb_s(t, pre), n), "?");
     open_confirm(id, t, sub);
 }
 
@@ -1166,21 +1240,9 @@ UI_FN void execute_confirm(void)
         seq_core_clear_lane(ui.track, ui.lane);
         set_toast("Lane Cleared");
         break;
-    case CONFIRM_STORE_SCENE:
-        seq_core_store_scene(seq.active_scene);
-        set_toast("Scene Stored");
-        break;
     case CONFIRM_CLEAR_FX:
         seq_fx_set_type(&seq_track_pat(ui.track)->fx[ui.fx_slot], SEQ_FX_OFF);
         set_toast("FX Slot Cleared");
-        break;
-    case CONFIRM_RESET_ACCUM:
-        seq_core_reset_accum(ui.track);
-        set_toast("Accum Reset");
-        break;
-    case CONFIRM_UNLINK:
-        seq_gen_set_engine(ui.track, SEQ_GEN_OFF);
-        set_toast("Track Unlinked");
         break;
     case CONFIRM_BLE_DISCONNECT:
         (void)fm1_ble_disconnect();
@@ -1193,10 +1255,8 @@ UI_FN void execute_confirm(void)
         } else if (r == -1) {
             set_toast_num("NoFlash KB=", seq_store_flash_kb());
         } else {
-            char m[26] = "Err ";
-            seq_fmt_s(m + 4, r);
-            strcat(m, " rc=");
-            seq_fmt_s(m + strlen(m), seq_store_last_rc());
+            char m[26];
+            sb_i(sb_s(sb_i(sb_s(m, "Err "), r), " rc="), seq_store_last_rc());
             set_toast(m);
         }
         break;
@@ -1220,9 +1280,8 @@ UI_FN void request_bake_confirm(void)
         set_toast("Enable Engine First");
         return;
     }
-    char title[28] = "Bake ";
-    fmt_uint(title + 5, bake_lens[ui.bake_len_idx & 3U]);
-    strcat(title, " Steps?");
+    char title[28];
+    sb_s(sb_u(sb_s(title, "Bake "), bake_lens[ui.bake_len_idx & 3U]), " Steps?");
     open_confirm(CONFIRM_BAKE, title,
                  ui.bake_keep ? "Write SEQ & keep engine" : "Freeze into editable SEQ");
 }
@@ -1238,8 +1297,7 @@ UI_FN void render_tonnetz_lattice(int top_y, int h, uint8_t compact)
     uint16_t tri_col = seq.tonnetz.is_minor ? C_LILAC : C_SKY;
     dm(12, top_y + 4, cname, tri_col);
 
-    char mv[16] = "Move: ";
-    strcat(mv, seq_tonnetz_move_name(seq.tonnetz.last_move));
+    char mv[16]; sb_s(sb_s(mv, "Move: "), seq_tonnetz_move_name(seq.tonnetz.last_move));
     dsr(228, top_y + 6, mv, C_DIM);
 
     int dx = 42, dy = compact ? 29 : 38;
@@ -1302,6 +1360,7 @@ UI_FN void render_tonnetz_lattice(int top_y, int h, uint8_t compact)
 UI_FN void render_cond(void)
 {
     uint8_t sub = ui.subpage[MODE_COND];
+    static const char *const rb_names[5] = { "Free", "4 Bar", "8 Bar", "16 Bar", "32 Bar" };
     if (sub == 0U) {
         draw_top_bar("Tonnetz", 0, 3);
         render_tonnetz_lattice(26, 114, 1U);
@@ -1343,10 +1402,9 @@ UI_FN void render_cond(void)
         draw_top_bar("Energy", 1, 3);
         draw_card(4, 28, 232, 162, C_SLOT);
 
-        static const char *const bar_names[4] = { "4 Bar", "8 Bar", "16 Bar", "32 Bar" };
         static const char *const cc_names[5]  = { "Off", "Cutoff", "ModWhl", "Reson.", "Reverb" };
 
-        char el[8]; fmt_uint(el, seq.energy.live_level); strcat(el, "%");
+        char el[8]; fmt_pct(el, seq.energy.live_level);
         dm(14, 34, seq_energy_curve_name(seq.energy.curve), C_AMBER);
         dmr(226, 34, el, C_TEXT);
 
@@ -1375,10 +1433,10 @@ UI_FN void render_cond(void)
 
         dsc(120, 168, "Modulates Prob / Vel / Macro CC", C_DIM);
 
-        char lv[8]; fmt_uint(lv, seq.energy.level); strcat(lv, "%");
+        char lv[8]; fmt_pct(lv, seq.energy.level);
         draw_param_tile(0, "Level", lv, seq.energy.level, C_AMBER);
         draw_param_tile(1, "Curve", seq_energy_curve_name(seq.energy.curve), seq.energy.curve * 25U, C_LILAC);
-        draw_param_tile(2, "Cycle", bar_names[seq.energy.bars & 3U], (seq.energy.bars & 3U) * 33U, C_SKY);
+        draw_param_tile(2, "Cycle", rb_names[1U + (seq.energy.bars & 3U)], (seq.energy.bars & 3U) * 33U, C_SKY);
         draw_param_tile(3, "Macro", cc_names[seq.energy.macro_cc % 5U], (seq.energy.macro_cc % 5U) * 25U, C_MINT);
     } else {
         /* SEL 3/3: Global Groove & Master Polymetric Reset Conductor! */
@@ -1407,9 +1465,8 @@ UI_FN void render_cond(void)
             else draw_rect(bx, 113, 16, 3, C_MUTED);
         }
 
-        static const char *const rb_names[5] = { "Free", "4 Bar", "8 Bar", "16 Bar", "32 Bar" };
-        char am[8]; fmt_uint(am, seq.groove.amount); strcat(am, "%");
-        dsc(120, 168, "OCT+ Resync All  |  K4 Global Fill", C_DIM);
+        char am[8]; fmt_pct(am, seq.groove.amount);
+        dsc(120, 168, "GLO+OCT+ Resync | K4 Fill", C_DIM);
 
         draw_param_tile(0, "Groove", seq_groove_name(seq.groove.template_id), seq.groove.template_id * 14U, C_MINT);
         draw_param_tile(1, "Amount", am, seq.groove.amount, C_SKY);
@@ -1453,7 +1510,7 @@ UI_FN void render_glo(void)
         /* Row 2 Card: BLE Wireless Radio (bottom full-width). */
         draw_card(4, 124, 232, 66, ui.glo_row == 2U ? C_CARD2 : C_CARD);
         if (ui.glo_row == 2U) draw_rect(4, 126, 3, 62, C_LILAC);
-        ds(12, 128, "BLE Radio (SELECT row, OCT+ run)", ui.glo_row == 2U ? C_LILAC : C_DIM);
+        ds(12, 128, "BLE Radio (SELECT, GLO+OCT+)", ui.glo_row == 2U ? C_LILAC : C_DIM);
         dm(12, 146, ble.role == FM1_BLE_CENTRAL ? "Central Host" : "Peripheral", C_TEXT);
         dsr(228, 148, (bt.features & FM1_BT_MIDI) ? "BT MIDI On" : "BT Ready", C_MINT);
         struct fm1_ble_device dev;
@@ -1485,7 +1542,7 @@ UI_FN void render_glo(void)
                             ble.role == FM1_BLE_CENTRAL ? 100U : 0U, C_SKY);
             draw_param_tile(1, "Peer", ble.count ? pb : "--", ble.count ? (unsigned)ui.ble_sel * 14U : 0U, C_MINT);
             draw_param_tile(2, "Action", ble_acts[ui.ble_action % 3U], (ui.ble_action % 3U) * 50U, C_LILAC);
-            draw_param_tile(3, "Save", "OCT+", 100U, C_AMBER);
+            draw_param_tile(3, "Save", "GLO+O+", 100U, C_AMBER);
         }
     }
 }
@@ -1521,22 +1578,23 @@ UI_FN void render_arp_visual(void)
             dsc(ex + 28, 27, seq_gen_name(e), sel ? C_BG : C_DIM);
         }
 
+        if (p->gen.engine != SEQ_GEN_TONNETZ) draw_card(4, 48, 232, 142, C_SLOT);
         if (p->gen.engine == SEQ_GEN_TONNETZ) {
             render_tonnetz_lattice(48, 144, 0U);
         } else if (p->gen.engine == SEQ_GEN_GRAMMAR) {
             /* Editable 2..8-Step Motivic Grammar Sequencer (2..16 / All Cell)! */
-            draw_card(4, 48, 232, 142, C_SLOT);
             static const uint16_t op_cols[SEQ_GRAM_OP_COUNT] = {
                 C_SKY, C_AMBER, C_LILAC, C_MINT, C_CORAL, 0xFCCD, C_MUTED
             };
             uint8_t slen = seq_gen_grammar_len(&p->gen);
             uint8_t cn   = seq_gen_grammar_cell_eff(ui.track);
+            uint8_t span = seq_gen_grammar_span(ui.track);
             uint8_t edit_slot = p->gen.submode < slen ? p->gen.submode : 0U;
             uint8_t edit_op   = seq_gen_grammar_op(&p->gen, edit_slot);
-            uint8_t total = (uint8_t)(cn * slen);
-            uint8_t play_pos = (tr->gen_rt.grammar_pos + total - 1U) % total;
-            uint8_t cur_sec = (uint8_t)(play_pos / cn);
-            uint8_t cur_idx = (uint8_t)(play_pos % cn);
+            uint16_t total = (uint16_t)span * (uint16_t)slen;
+            uint16_t play_stp = (uint16_t)((tr->gen_rt.sch_step + total - 1U) % total);
+            uint8_t cur_sec = (uint8_t)(play_stp / span);
+            uint8_t cur_idx = (uint8_t)((tr->gen_rt.grammar_pos + cn - 1U) % cn);
             uint8_t play_op = seq_gen_grammar_op(&p->gen, cur_sec);
 
             /* Header Left: Edit slot + short op name. Header Right: Live Note (playing) or Total Steps (stopped)! */
@@ -1597,11 +1655,17 @@ UI_FN void render_arp_visual(void)
                 uint8_t i = (uint8_t)(win_start + k);
                 int nx = 12 + k * cs;
                 uint8_t used = (i < cn) ? 1U : 0U;
+                uint8_t from_pat = (i < pat_cnt) ? 1U : 0U;
                 uint8_t active_n = (ringing && used && play_op != 6U && i == play_cell_i) ? 1U : 0U;
                 char nb[5]; seq_note_name(used ? cell_notes[i] : pat_notes[i], nb);
-                draw_card(nx, 122, cw, 24, used ? C_CARD2 : dim565(C_CARD2, C_SLOT));
+                if (used && !from_pat) {
+                    /* Auto-generated cell note (not in baked pattern) -> hollow lilac card! */
+                    draw_outline(nx, 122, cw, 24, active_n ? C_MINT : C_LILAC);
+                } else {
+                    draw_card(nx, 122, cw, 24, used ? C_CARD2 : dim565(C_CARD2, C_SLOT));
+                }
                 dsc(nx + cw / 2, 126, nb,
-                                active_n ? C_MINT : used ? C_TEXT : dim565(C_TEXT, C_SLOT));
+                    active_n ? C_MINT : used ? (from_pat ? C_TEXT : C_LILAC) : dim565(C_TEXT, C_SLOT));
                 if (active_n) draw_rect(nx + 4, 144, cw - 8, 2, C_MINT);
             }
             if (win_start > 0U) draw_rect(6, 130, 3, 8, C_DIM);
@@ -1617,40 +1681,38 @@ UI_FN void render_arp_visual(void)
             dmc(120, 159, full, op_cols[disp_op]);
         } else if (p->gen.engine == SEQ_GEN_COUNTER) {
             /* Relational Counterpoint & Tintinnabuli Two-Voice Visualizer! */
-            draw_card(4, 48, 232, 142, C_SLOT);
             uint8_t src_t = p->gen.p1 % SEQ_TRACKS;
-            char sh[20] = "M-Voice: Trk "; fmt_uint(sh + 13, (unsigned)src_t + 1U);
-            ds(12, 54, sh, track_colors[src_t]);
-            dsr(228, 54, seq_gen_link_rule_name(&p->gen), C_MINT);
+            uint8_t src_ok = trk_has_source(src_t);
+            uint16_t src_c = src_ok ? track_colors[src_t] : C_CORAL;
+            char sh[22]; sb_u(sb_s(sh, "M-Voice: Trk "), (unsigned)src_t + 1U);
+            ds(12, 54, sh, src_c);
+            dsr(228, 54, src_ok ? seq_gen_link_rule_name(&p->gen) : "Source Empty", src_ok ? C_MINT : C_CORAL);
             draw_card(12, 74, 216, 86, C_CARD);
             for (int g = 1; g < 4; ++g) draw_rect(14, 74 + g * 21, 212, 1, C_SLOT);
             for (uint8_t i = 0; i < 8U; ++i) {
                 int bx = 22 + i * 25;
                 uint8_t mn = tr->gen_rt.canon_hist[(tr->gen_rt.canon_wr + i) & 7U];
                 int my = 148 - clamp_i(((int)mn - 36) * 62 / 48, 0, 62);
-                fill_circle(bx, my, 4, track_colors[src_t]);
+                fill_circle(bx, my, 4, src_c);
                 int ty = clamp_i(my - 14 + ((i & 1U) ? 8 : -4), 80, 152);
                 fill_circle(bx + 8, ty, 4, C_MINT);
                 draw_line(bx, my, bx + 8, ty, C_LINE);
             }
-            char lb[20] = "T-Voice: Trk "; fmt_uint(lb + 13, (unsigned)ui.track + 1U);
+            char lb[20]; sb_u(sb_s(lb, "T-Voice: Trk "), (unsigned)ui.track + 1U);
             ds(12, 166, lb, track_colors[ui.track]);
-            char fb[16] = "Follow: "; strcat(fb, seq_gen_counter_follow_name(p->gen.p4 % 3U));
+            char fb[16]; sb_s(sb_s(fb, "Follow: "), seq_gen_counter_follow_name(p->gen.p4 % 3U));
             dsr(228, 166, fb, C_AMBER);
         } else if (p->gen.engine == SEQ_GEN_PROCESS) {
             /* Genetic Breed (Current Pat <-> Selectable Parent B) & Reich Process Minimalism! */
-            draw_card(4, 48, 232, 142, C_SLOT);
             if (p->gen.submode == 0U) {
                 char la[8] = "Pat A"; la[4] = (char)('A' + tr->active_pat);
                 char lb[8];
                 const seq_pattern_t *pb = seq_gen_breed_parent_b(ui.track, lb);
-                uint8_t len_b = pb->lanes[SEQ_LANE_TRIG].length ? pb->lanes[SEQ_LANE_TRIG].length : 16U;
-                uint8_t pb_used = 0;
-                for (uint8_t i = 0; i < len_b; ++i) if (pb->trig[i].flags & SEQ_TRIG_ACTIVE) { pb_used = 1U; break; }
+                uint8_t pb_used = pat_has_notes(pb);
 
                 dm(14, 52, la, C_SKY);
                 dmc(120, 52, "Breed", C_LILAC);
-                dmr(226, 52, lb, pb_used ? C_AMBER : C_DIM);
+                dmr(226, 52, lb, pb_used ? C_AMBER : C_CORAL);
 
                 /* Morph ratio bar (Left = Parent A sky, Right = Parent B amber). */
                 draw_card(14, 78, 212, 12, C_CARD);
@@ -1658,7 +1720,7 @@ UI_FN void render_arp_visual(void)
                 if (212 - mw > 0) draw_card(14, 78, 212 - mw, 12, C_SKY);
                 if (mw > 0) draw_card(14 + (212 - mw), 78, mw, 12, C_AMBER);
 
-                /* 16-step live Genetic Crossover bar graph (Sky=A, Amber=B, Lilac=Mutated, Dim=Excluded)! */
+                /* 16-step live Genetic Crossover: solid = in baked Pat A, hollow = live non-destructive hit! */
                 uint8_t ph = tr->rt[SEQ_LANE_TRIG].step & 15U;
                 for (uint8_t s = 0; s < 16U; ++s) {
                     uint8_t bv = seq_gen_breed_vis_step(ui.track, pb, pb_used, s);
@@ -1666,7 +1728,8 @@ UI_FN void render_arp_visual(void)
                     if (bv & 1U) {
                         uint16_t bc = (bv & 4U) ? C_LILAC : ((bv & 2U) ? C_AMBER : C_SKY);
                         if (seq.playing && s == ph) bc = C_TEXT;
-                        draw_card(sx, 106, 10, 56, bc);
+                        if (bv & 8U) draw_card(sx, 106, 10, 56, bc);
+                        else draw_outline(sx, 106, 10, 56, bc);
                     } else if (bv & 24U) {
                         draw_card(sx, 126, 10, 36, dim565((bv & 8U) ? C_SKY : C_AMBER, C_SLOT));
                     } else {
@@ -1676,7 +1739,7 @@ UI_FN void render_arp_visual(void)
                 ds(14, 169, "A", C_SKY);
                 ds(28, 169, "B", C_AMBER);
                 ds(42, 169, "Mut", C_LILAC);
-                dsr(226, 169, pb_used ? "Parent B active" : "B empty (auto A)", C_DIM);
+                dsr(226, 169, pb_used ? "Parent B active" : "Source Empty", pb_used ? C_DIM : C_CORAL);
             } else {
                 dm(14, 52, p->gen.submode == 1U ? "Reich Additive" : "Reich Phase", C_MINT);
                 uint8_t tlen = p->lanes[SEQ_LANE_TRIG].length ? p->lanes[SEQ_LANE_TRIG].length : 16U;
@@ -1687,28 +1750,28 @@ UI_FN void render_arp_visual(void)
                     uint8_t reps = (uint8_t)clamp_i(p->gen.p2, 1, 4);
                     uint8_t stg = (uint8_t)((tr->gen_rt.sch_step / ((uint16_t)cyc * reps)) % (cyc * 2U));
                     uint8_t act = stg < cyc ? (uint8_t)(stg + 1U) : (uint8_t)(cyc * 2U - stg);
-                    char sb[12]; fmt_uint(sb, act); strcat(sb, "/"); fmt_uint(sb + strlen(sb), cyc);
+                    char sb[12]; sb_u(sb_s(sb_u(sb, act), "/"), cyc);
                     dsr(226, 55, sb, C_AMBER);
                 } else {
                     uint8_t bars_per = (uint8_t)clamp_i(p->gen.p1, 1, 8);
                     uint8_t max_sh = (uint8_t)clamp_i(p->gen.p2, 2, 16);
                     uint8_t sh = (uint8_t)((((seq.total_ticks / 384U) / bars_per) + p->gen.p3) % max_sh);
-                    char sb[12] = "Sh +"; fmt_uint(sb + 4, sh);
+                    char sb[12]; sb_u(sb_s(sb, "Sh +"), sh);
                     dsr(226, 55, sb, C_AMBER);
                 }
                 for (uint8_t i = 0; i < 16U; ++i) {
                     int bx = col16_x(i);
                     uint8_t plays = (i < cyc && (vmap[i] & SEQ_VIS_PLAY_TRIG)) ? 1U : 0U;
                     uint8_t pat_on = (i < tlen && (p->trig[i].flags & SEQ_TRIG_ACTIVE)) ? 1U : 0U;
-                    if (plays) draw_card(bx, 90, 10, 68, C_MINT);
+                    if (plays && !pat_on) draw_outline(bx, 90, 10, 68, C_LILAC);
+                    else if (plays) draw_card(bx, 90, 10, 68, C_MINT);
                     else if (pat_on) draw_card(bx, 108, 10, 50, dim565(C_MINT, C_SLOT));
                     else draw_card(bx, 148, 10, 10, C_CARD);
                 }
-                dsc(120, 168, "OCT+ Bake frozen evolution to SEQ", C_DIM);
+                dsc(120, 168, "GLO+OCT+ Bake to SEQ", C_DIM);
             }
         } else if (p->gen.engine == SEQ_GEN_CHANGE_RING) {
             /* CENTERED Change Ringing Braid: Past (-2,-1) -> NOW (Middle!) -> Future (+1,+2)! */
-            draw_card(4, 48, 232, 144, C_SLOT);
             static const uint16_t bcols[8] = {
                 C_AMBER, C_SKY, C_MINT, C_CORAL, C_LILAC, C_TEXT, 0x4EDB, 0xFCCD
             };
@@ -1721,13 +1784,9 @@ UI_FN void render_arp_visual(void)
             uint8_t cur_bell = tr->gen_rt.cr_order[cur_col] & 7U;
             if (cur_bell >= nb) cur_bell = 0;
 
-            char hd[26] = "Row ";
-            fmt_uint(hd + 4, (unsigned)tr->gen_rt.cr_row + 1U);
-            strcat(hd, " / ");
-            fmt_uint(hd + strlen(hd), nb);
+            char hd[26]; sb_u(sb_s(sb_u(sb_s(hd, "Row "), (unsigned)tr->gen_rt.cr_row + 1U), " / "), nb);
             ds(12, 51, hd, C_DIM);
-            char nnow[10] = "Now ";
-            seq_note_name(bell_notes[cur_bell], nnow + 4);
+            char nnow[10]; seq_note_name(bell_notes[cur_bell], sb_s(nnow, "Now "));
             dsr(228, 51, nnow, bcols[cur_bell]);
 
             int span_x = 192;
@@ -1777,7 +1836,6 @@ UI_FN void render_arp_visual(void)
                 }
             }
         } else if (p->gen.engine == SEQ_GEN_SCHILLINGER) {
-            draw_card(4, 48, 232, 144, C_SLOT);
             if (p->gen.submode == 0U) {
                 /* LIVE Schillinger Interference Waves (A, B, C) & Christoffel Bars! */
                 uint8_t a = (uint8_t)clamp_i((int)p->gen.p1, 2, 12);
@@ -1790,9 +1848,9 @@ UI_FN void render_arp_visual(void)
                 char hd[36], *hp = sb_u(sb_s(hd, "A:"), a);
                 hp = sb_u(sb_s(hp, " B:"), b);
                 if (c >= 2U) hp = sb_u(sb_s(hp, " C:"), c);
-                if (rot > 0U) sb_u(sb_s(hp, " +"), rot);
                 ds(12, 52, hd, C_SKY);
-                dsr(228, 52, flt_n[mode], C_AMBER);
+                char mhd[16]; sb_s(sb_s(sb_s(mhd, flt_n[mode]), " "), seq_gen_pmode_name(&p->gen));
+                dsr(228, 52, mhd, C_AMBER);
 
                 /* Wave A (Sky), Wave B (Lilac), and Wave C (Amber when enabled!) curves. */
                 int ya = (c >= 2U) ? 76 : 84;
@@ -1825,7 +1883,8 @@ UI_FN void render_arp_visual(void)
                     uint16_t bc = fire ? (hits >= 3U ? C_CORAL : hits == 2U ? C_AMBER : C_MINT)
                                        : (pat_on ? dim565(track_colors[ui.track], C_SLOT) : C_CARD);
                     if (seq.playing && s == ph) bc = fire ? C_TEXT : C_DIM;
-                    draw_card(sx, 184 - bh, 10, bh, bc);
+                    if (fire && !pat_on) draw_outline(sx, 184 - bh, 10, bh, (seq.playing && s == ph) ? C_TEXT : C_LILAC);
+                    else draw_card(sx, 184 - bh, 10, bh, bc);
                 }
             } else {
                 /* LIVE Cross-Track Hocket Interlock Visualizer! */
@@ -1834,12 +1893,13 @@ UI_FN void render_arp_visual(void)
                 uint8_t slen = sp->lanes[SEQ_LANE_TRIG].length ? sp->lanes[SEQ_LANE_TRIG].length : 16U;
                 uint8_t tlen = p->lanes[SEQ_LANE_TRIG].length ? p->lanes[SEQ_LANE_TRIG].length : 16U;
 
+                uint8_t src_ok = trk_has_source(src_t);
                 char sh[18], th[18], sf[14];
                 sb_u(sb_s(sh, "Source Trk "), (unsigned)src_t + 1U);
                 sb_u(sb_s(th, "Hocket Trk "), (unsigned)ui.track + 1U);
                 sb_s(sb_i(sb_s(sf, "Shift "), (int)p->gen.p4 - 12), "st");
-                ds(12, 52, sh, track_colors[src_t]);
-                dsr(228, 52, sf, C_AMBER);
+                ds(12, 52, sh, src_ok ? track_colors[src_t] : C_CORAL);
+                dsr(228, 52, src_ok ? sf : "Source Empty", src_ok ? C_AMBER : C_CORAL);
                 ds(12, 174, th, track_colors[ui.track]);
 
                 uint8_t vmap[SEQ_MAX_STEPS];
@@ -1852,9 +1912,13 @@ UI_FN void render_arp_visual(void)
                     uint8_t pat_on = (s < tlen && (p->trig[s].flags & SEQ_TRIG_ACTIVE)) ? 1U : 0U;
 
                     draw_card(sx, 70, 10, 34, s_on ? track_colors[src_t] : C_CARD);
-                    uint16_t hc = h_on ? (seq.playing && s == ph ? C_TEXT : C_MINT)
-                                       : (pat_on ? dim565(track_colors[ui.track], C_SLOT) : C_CARD);
-                    draw_card(sx, 134, 10, 34, hc);
+                    if (h_on && !pat_on) {
+                        draw_outline(sx, 134, 10, 34, (seq.playing && s == ph) ? C_TEXT : C_LILAC);
+                    } else {
+                        uint16_t hc = h_on ? (seq.playing && s == ph ? C_TEXT : C_MINT)
+                                           : (pat_on ? dim565(track_colors[ui.track], C_SLOT) : C_CARD);
+                        draw_card(sx, 134, 10, 34, hc);
+                    }
                     if (s_on && s + 1U < 16U && !((sp->trig[(s + 1U) % slen].flags & SEQ_TRIG_ACTIVE))) {
                         draw_line(sx + 5, 105, sx + 18, 133, C_DIM);
                     }
@@ -1862,7 +1926,6 @@ UI_FN void render_arp_visual(void)
             }
         } else {
             /* Engine OFF (Pattern Ring) or EUCLID (Non-Destructive Euclidean Ring)! */
-            draw_card(4, 48, 232, 142, C_SLOT);
             uint8_t is_euc = (p->gen.engine == SEQ_GEN_EUCLID) ? 1U : 0U;
             uint8_t tlen = p->lanes[SEQ_LANE_TRIG].length ? p->lanes[SEQ_LANE_TRIG].length : 16U;
             uint8_t steps = is_euc ? (uint8_t)clamp_i(p->gen.p2, 2, 32) : tlen;
@@ -1894,7 +1957,13 @@ UI_FN void render_arp_visual(void)
                 }
                 uint8_t is_ph = (seq.playing && i == ph) ? 1U : 0U;
                 if (on) {
-                    fill_circle(px, py, is_ph ? 5 : 4, is_ph ? C_TEXT : tc);
+                    if (is_euc && !pat_on) {
+                        /* Non-destructive live Euclid hit -> hollow lilac ring! */
+                        fill_circle(px, py, is_ph ? 5 : 4, is_ph ? C_TEXT : C_LILAC);
+                        fill_circle(px, py, 2, C_SLOT);
+                    } else {
+                        fill_circle(px, py, is_ph ? 5 : 4, is_ph ? C_TEXT : tc);
+                    }
                 } else if (is_euc && pat_on) {
                     /* Original pattern trigger excluded by Euclid -> low-alpha ghost node! */
                     fill_circle(px, py, is_ph ? 4 : 3, is_ph ? C_DIM : dim565(tc, C_SLOT));
@@ -1904,10 +1973,12 @@ UI_FN void render_arp_visual(void)
             }
             if (prev_hx >= 0 && first_hx >= 0 && hits > 1U) draw_line(prev_hx, prev_hy, first_hx, first_hy, tc);
 
-            char eb[12] = "E(";
-            fmt_uint(eb + 2, hits); strcat(eb, ","); fmt_uint(eb + strlen(eb), steps); strcat(eb, ")");
+            char eb[12]; sb_s(sb_u(sb_s(sb_u(sb_s(eb, "E("), hits), ","), steps), ")");
             dmc(cx, cy - 10, eb, C_TEXT);
-            dsc(cx, cy + 8, is_euc ? "Euclid" : "Pattern", is_euc ? C_LILAC : C_DIM);
+            char el[14];
+            if (is_euc) sb_s(sb_s(el, "Euclid "), seq_gen_pmode_name(&p->gen));
+            else sb_s(el, "Pattern");
+            dsc(cx, cy + 8, el, is_euc ? C_LILAC : C_DIM);
         }
 
         if (p->gen.engine == SEQ_GEN_OFF) {
@@ -1935,7 +2006,7 @@ UI_FN void render_arp_visual(void)
         draw_card(4, 26, 232, 164, C_SLOT);
         char hd[28]; sb_s(sb_s(hd, "Src: "), p->gen.engine ? seq_gen_name(p->gen.engine) : "Pattern");
         ds(10, 29, hd, p->gen.engine ? C_LILAC : C_SKY);
-        dsr(230, 29, "OCT+ Run", C_MINT);
+        dsr(230, 29, "GLO+OCT+", C_MINT);
 
         uint8_t fire[16], note[16], vel[16];
         seq_gen_preview_bake(ui.track, fire, note, vel);
@@ -1947,14 +2018,21 @@ UI_FN void render_arp_visual(void)
         uint8_t vlen = p->lanes[SEQ_LANE_VEL].length ? p->lanes[SEQ_LANE_VEL].length : 16U;
         for (uint8_t s = 0; s < 16U; ++s) {
             int sx = col16_x(s) + 2;
-            uint8_t ghost = (!fire[s] && p->gen.engine != SEQ_GEN_OFF && s < tlen && (p->trig[s].flags & SEQ_TRIG_ACTIVE)) ? 1U : 0U;
+            uint8_t pat_on = (s < tlen && (p->trig[s].flags & SEQ_TRIG_ACTIVE)) ? 1U : 0U;
+            uint8_t ghost = (!fire[s] && p->gen.engine != SEQ_GEN_OFF && pat_on) ? 1U : 0U;
+            uint8_t gen_new = (fire[s] && p->gen.engine != SEQ_GEN_OFF && !pat_on) ? 1U : 0U;
             if (fire[s] || ghost) {
                 uint8_t nn = ghost ? p->pitch[s % plen].note : note[s];
                 uint8_t vv = ghost ? p->vel[s % vlen] : vel[s];
                 int ny = 126 - (clamp_i((int)nn - 36, 0, 48) * 70) / 48;
                 int vh = clamp_i((vv * 36) / 127, 3, 36);
-                draw_card(sx, ny, 9, 6, ghost ? dim565(C_SKY, C_CARD) : (p->gen.engine ? C_MINT : C_SKY));
-                draw_card(sx + 1, 182 - vh, 7, vh, ghost ? dim565(C_AMBER, C_SLOT) : C_AMBER);
+                if (gen_new) {
+                    draw_outline(sx, ny, 9, 6, C_LILAC);
+                    draw_outline(sx + 1, 182 - vh, 7, vh, C_LILAC);
+                } else {
+                    draw_card(sx, ny, 9, 6, ghost ? dim565(C_SKY, C_CARD) : (p->gen.engine ? C_MINT : C_SKY));
+                    draw_card(sx + 1, 182 - vh, 7, vh, ghost ? dim565(C_AMBER, C_SLOT) : C_AMBER);
+                }
             } else {
                 draw_rect(sx + 2, 179, 5, 3, C_CARD);
             }
@@ -2084,8 +2162,7 @@ UI_FN void render_env_visual(void)
     draw_top_bar("Tables", 0, 1);
 
     /* Dedicated full-screen Dirtywave M8 Micro-Table Editor (16 tables x 8 rows)! */
-    char th[26] = "T"; fmt_uint(th + 1, (unsigned)ui.tbl_idx + 1U);
-    strcat(th, " "); strcat(th, seq_tbl_name(ui.tbl_idx));
+    char th[26]; sb_s(sb_s(sb_u(sb_s(th, "T"), (unsigned)ui.tbl_idx + 1U), " "), seq_tbl_name(ui.tbl_idx));
     dm(6, 25, th, C_MINT);
     ds(106, 27, "Pit", C_DIM);
     ds(138, 27, "Vel", C_DIM);
@@ -2168,8 +2245,7 @@ UI_FN void render_lfo_visual(void)
         uint16_t lc = lfo_cols[li];
 
         /* Scope Header: "LFO X -> Target" + Live Cross-Mod FM/AM Badge + Bipolar Value! */
-        char hd[28] = "LFO "; hd[4] = (char)('1' + li); hd[5] = '\0';
-        strcat(hd, " -> "); strcat(hd, seq_lfo_dest_name(lfo->dest));
+        char hd[28], *hp = sb_s(sb_s(sb_u(sb_s(hd, "LFO "), (unsigned)li + 1U), " -> "), seq_lfo_dest_name(lfo->dest));
         uint8_t has_am = 0, has_fm = 0;
         for (uint8_t i = 0; i < SEQ_LFO_COUNT; ++i) {
             if (p->lfo[i].depth == 0U) continue;
@@ -2177,9 +2253,7 @@ UI_FN void render_lfo_visual(void)
             if (d == (uint8_t)(SEQ_LFO_META_LFO1D + li * 2U)) has_am = 1U;
             if (d == (uint8_t)(SEQ_LFO_META_LFO1R + li * 2U)) has_fm = 1U;
         }
-        if (has_fm && has_am) strcat(hd, " [FM+AM]");
-        else if (has_fm) strcat(hd, " [FM]");
-        else if (has_am) strcat(hd, " [AM]");
+        if (has_fm || has_am) sb_s(hp, has_fm && has_am ? " [FM+AM]" : has_fm ? " [FM]" : " [AM]");
         ds(12, 52, hd, lc);
         if (lfo->depth > 0U) {
             char rv[8]; fmt_int(rv, lrt->value);
@@ -2216,7 +2290,7 @@ UI_FN void render_lfo_visual(void)
         int oy = mid_y - ((int)seq_lfo_eval_wave(lfo->wave, lrt->phase, lrt->sh_val, lrt->prev_sh) * amp) / 64;
         fill_circle(ox, oy, 4, lfo->depth ? C_TEXT : C_DIM);
 
-        char dp[8]; fmt_uint(dp, lfo->depth); strcat(dp, "%");
+        char dp[8]; sb_s(sb_u(dp, lfo->depth), "%");
         draw_param_tile(0, "Rate", seq_lfo_rate_name(lfo->rate), lfo->rate * 100U / (SEQ_LFO_RATE_COUNT - 1U), C_SKY);
         draw_param_tile(1, "Depth", dp, lfo->depth, C_LILAC);
         draw_param_tile(2, "Wave", seq_lfo_wave_name(lfo->wave), lfo->wave * 100U / (SEQ_LFO_WAVE_COUNT - 1U), C_MINT);
@@ -2224,13 +2298,16 @@ UI_FN void render_lfo_visual(void)
     } else {
         /* True Cross-Track Modulation Matrix (8 Patch Cords: T_src [Sig] --(Amt)--> T_dst [Param])! */
         const seq_mod_route_t *mr = &seq.mod_routes[ui.mod_idx & 7U];
+        uint8_t cur_empty = mod_src_empty(mr);
         draw_card(4, 26, 232, 34, C_CARD2);
-        char b_src[5] = "T"; fmt_uint(b_src + 1, (unsigned)mr->src_track + 1U);
-        char b_dst[5] = "T"; fmt_uint(b_dst + 1, (unsigned)mr->dst_track + 1U);
-        draw_card(8, 32, 30, 22, mr->src_sig ? track_colors[mr->src_track] : C_SLOT);
+        char b_src[5], b_dst[5];
+        sb_u(sb_s(b_src, "T"), (unsigned)mr->src_track + 1U);
+        sb_u(sb_s(b_dst, "T"), (unsigned)mr->dst_track + 1U);
+        uint16_t sc = !mr->src_sig ? C_SLOT : cur_empty ? C_CORAL : track_colors[mr->src_track];
+        draw_card(8, 32, 30, 22, sc);
         dmc(23, 33, b_src, mr->src_sig ? C_BG : C_MUTED);
-        ds(44, 35, seq_mod_src_name(mr->src_sig), mr->src_sig ? C_SKY : C_MUTED);
-        draw_rect(86, 42, 22, 2, mr->src_sig ? C_MINT : C_LINE);
+        ds(44, 35, seq_mod_src_name(mr->src_sig), !mr->src_sig ? C_MUTED : cur_empty ? C_CORAL : C_SKY);
+        draw_rect(86, 42, 22, 2, !mr->src_sig ? C_LINE : cur_empty ? C_CORAL : C_MINT);
         ds(114, 35, seq_mod_dst_name(mr->dst_param), mr->src_sig ? C_AMBER : C_MUTED);
         draw_rect(170, 42, 22, 2, mr->src_sig ? C_MINT : C_LINE);
         draw_card(198, 32, 34, 22, mr->src_sig ? track_colors[mr->dst_track] : C_SLOT);
@@ -2243,23 +2320,22 @@ UI_FN void render_lfo_visual(void)
             int ry = 66 + i * 26;
             const seq_mod_route_t *r = &seq.mod_routes[ci];
             uint8_t sel = (ci == ui.mod_idx) ? 1U : 0U;
+            uint8_t remp = mod_src_empty(r);
             draw_card(4, ry, 232, 22, sel ? C_CARD2 : C_CARD);
-            if (sel) draw_rect(4, ry + 2, 3, 18, C_MINT);
+            if (sel) draw_rect(4, ry + 2, 3, 18, remp ? C_CORAL : C_MINT);
 
-            char line[36] = "C"; fmt_uint(line + 1, (unsigned)ci + 1U);
-            strcat(line, "  T"); fmt_uint(line + strlen(line), (unsigned)r->src_track + 1U);
-            strcat(line, " "); strcat(line, seq_mod_src_name(r->src_sig));
-            ds(12, ry + 3, line, r->src_sig ? C_TEXT : C_MUTED);
+            char line[36], rgt[24];
+            sb_s(sb_s(sb_u(sb_s(sb_u(sb_s(line, "C"), (unsigned)ci + 1U), "  T"), (unsigned)r->src_track + 1U), " "), seq_mod_src_name(r->src_sig));
+            ds(12, ry + 3, line, !r->src_sig ? C_MUTED : remp ? C_CORAL : C_TEXT);
 
-            char rgt[24] = "-> T"; fmt_uint(rgt + 4, (unsigned)r->dst_track + 1U);
-            strcat(rgt, " "); strcat(rgt, seq_mod_dst_name(r->dst_param));
+            sb_s(sb_s(sb_u(sb_s(rgt, "-> T"), (unsigned)r->dst_track + 1U), " "), seq_mod_dst_name(r->dst_param));
             dsr(228, ry + 3, r->src_sig ? rgt : "Off", r->src_sig ? C_AMBER : C_MUTED);
         }
 
-        dsc(120, 173, "SEL:Cord  PRE:Dst  Keys:Patch", C_DIM);
+        dsc(120, 173, cur_empty ? "Source Track Empty!" : "SEL:Cord  PRE:Dst  Keys:Patch", cur_empty ? C_CORAL : C_DIM);
 
-        char am[8]; fmt_int(am, mr->amount); strcat(am, "%");
-        draw_param_tile(0, "SrcTrk", b_src, (unsigned)mr->src_track * 100U / 15U, track_colors[mr->src_track]);
+        char am[8]; sb_s(sb_i(am, mr->amount), "%");
+        draw_param_tile(0, "SrcTrk", b_src, (unsigned)mr->src_track * 100U / 15U, cur_empty ? C_CORAL : track_colors[mr->src_track]);
         draw_param_tile(1, "Signal", seq_mod_src_name(mr->src_sig), mr->src_sig * 20U, C_SKY);
         draw_param_tile(2, "Target", seq_mod_dst_name(mr->dst_param), mr->dst_param * 16U, C_MINT);
         draw_param_tile(3, "Amount", am, (unsigned)(mr->amount + 100) / 2U, C_AMBER);
@@ -2396,6 +2472,15 @@ static const uint8_t mode_btn[MODE_COUNT] = {
     BTN_HOME, BTN_SEQ, BTN_EDIT, BTN_ARP, BTN_FX, BTN_ENV, BTN_LFO, BTN_GLO, BTN_SAVE, BTN_SEL
 };
 
+UI_FN uint8_t ui_has_live_kbd(void)
+{
+    if (ui.mode == MODE_EDIT || ui.mode == MODE_ARP || ui.mode == MODE_ENV || ui.mode == MODE_GLO) return 1U;
+    if (ui.mode == MODE_SEQ) return (seq.recording && !seq.playing) ? 1U : 0U;
+    if (ui.mode == MODE_FX || ui.mode == MODE_LFO) return (ui.subpage[ui.mode] == 0U) ? 1U : 0U;
+    if (ui.mode == MODE_COND) return (ui.subpage[MODE_COND] != 0U) ? 1U : 0U;
+    return 0U;
+}
+
 UI_FN void update_leds(void)
 {
     uint8_t next[41];
@@ -2405,32 +2490,35 @@ UI_FN void update_leds(void)
 
     if (seq.playing) next[BTN_PLAY] = ((seq.total_ticks % SEQ_PPQN) < 20U) ? 0U : 1U;
     if (seq.recording) next[BTN_REC] = 1U;
-    if (ui.prev_buttons & (1U << BTN_SEL)) next[BTN_SEL] = 1U;
 
+    uint8_t live_kbd = ui_has_live_kbd();
     if (ui.confirm_id != CONFIRM_NONE) {
         next[BTN_OCT_DN] = 1U;
         next[BTN_OCT_UP] = 1U;
-    } else if (ui.mode == MODE_EDIT && ui.subpage[MODE_EDIT] == 0U) {
+    } else if (live_kbd) {
         next[BTN_OCT_DN] = (ui.kbd_octave < 0) ? 1U : 0U;
         next[BTN_OCT_UP] = (ui.kbd_octave > 0) ? 1U : 0U;
-    } else if (ui.mode == MODE_ARP && ui.subpage[MODE_ARP] == 1U) {
-        next[BTN_OCT_UP] = seq_track_pat(ui.track)->gen.engine ? 1U : 0U;
-        next[BTN_OCT_DN] = 1U;
     } else if (ui.mode == MODE_SAVE) {
         next[BTN_OCT_UP] = 1U;
-        next[BTN_OCT_DN] = 1U;
-    } else {
-        next[BTN_OCT_DN] = (ui.mode == MODE_SEQ && ui.step_page > 0U) ? 1U : 0U;
-        next[BTN_OCT_UP] = (ui.mode == MODE_SEQ && ui.step_page < 3U) ? 1U : 0U;
+    } else if (ui.mode == MODE_SEQ && ui.subpage[MODE_SEQ] == 0U) {
+        next[BTN_OCT_DN] = (ui.step_page > 0U) ? 1U : 0U;
+        next[BTN_OCT_UP] = (ui.step_page < 3U) ? 1U : 0U;
     }
 
-    uint8_t sel_held = (ui.prev_buttons & (1U << BTN_SEL)) ? 1U : 0U;
+    uint8_t glo_held = (ui.prev_buttons & (1U << BTN_GLO)) ? 1U : 0U;
     uint8_t seq_note_alt = (ui.mode == MODE_SEQ && ui.subpage[MODE_SEQ] == 0U &&
                             (ui.lane == SEQ_LANE_TRIG || ui.lane == SEQ_LANE_PITCH)) ? 1U : 0U;
-    next[BTN_SEL] = (sel_held || ui.mode == MODE_COND || seq_note_alt) ? 1U : 0U;
-    if (sel_held) {
+    next[BTN_GLO] = (glo_held || ui.mode == MODE_GLO || seq_note_alt) ? 1U : 0U;
+    if (glo_held) {
         if (ui.track < 16U) next[14U + white_keys[ui.track]] = 1U;
-    } else if (ui.mode == MODE_SEQ) {
+    } else if (ui.mode == MODE_SAVE) {
+        uint8_t blink = (uint8_t)((fm1_millis() >> 8) & 1U);
+        for (uint8_t i = 0; i < 16U; ++i) {
+            uint8_t u = seq_store_bank_used(i) ? 1U : 0U;
+            next[14U + white_keys[i]] = (i == ui.bank_sel) ? (uint8_t)(u ^ blink) : u;
+        }
+        if (ui.save_util < 6U) next[14U + black_keys[ui.save_util]] = 1U;
+    } else if (ui.mode == MODE_SEQ && !live_kbd) {
         seq_track_t *tr = &seq.tracks[ui.track];
         seq_pattern_t *p = seq_track_pat(ui.track);
         uint8_t base = (uint8_t)(ui.step_page * 16U);
@@ -2556,14 +2644,14 @@ static __attribute__((noinline, minsize)) void toast_pat(uint8_t pat)
 UI_FN void handle_encoders(const int16_t enc[7], uint32_t buttons)
 {
     if (ui.confirm_id != CONFIRM_NONE) return;
-    uint8_t sel_held = (buttons & (1U << BTN_SEL)) ? 1U : 0U;
+    uint8_t glo_held = (buttons & (1U << BTN_GLO)) ? 1U : 0U;
 
     /* HARDWARE CONTROL TRIAD (Left 3 Encoders):
-     * 1) ALGO    = ALWAYS Track 1..16 (SEL + ALGO = Track Pattern A..D everywhere!)
+     * 1) ALGO    = ALWAYS Track 1..16 (GLO + ALGO = Track Pattern A..D everywhere!)
      * 2) SELECT  = Context Level-1 Selector (Lane, Engine, FX Slot, Table, Cord, Bank...)
-     * 3) PRESETS = Context Level-2 Fine Selector (Step, FX Type, Row, Dst Track...; SEL + PRESETS = Global Scene 1..16!) */
+     * 3) PRESETS = Context Level-2 Fine Selector (Step, FX Type, Row, Dst Track...; GLO + PRESETS = Global Scene 1..16!) */
     if (enc[ENC_ALGO]) {
-        if (sel_held) {
+        if (glo_held) {
             ui.sel_used = 1U;
             toast_pat(step_u8(&seq.tracks[ui.track].active_pat, enc[ENC_ALGO], 0, SEQ_PATTERNS - 1));
         } else {
@@ -2577,7 +2665,7 @@ UI_FN void handle_encoders(const int16_t enc[7], uint32_t buttons)
 
     if (enc[ENC_PRESET]) {
         int d = enc[ENC_PRESET];
-        if (sel_held) {
+        if (glo_held) {
             ui.sel_used = 1U;
             uint8_t ns = (uint8_t)clamp_i((int)seq.active_scene + d, 0, SEQ_SCENES - 1);
             if (ns != seq.active_scene) {
@@ -2604,8 +2692,12 @@ UI_FN void handle_encoders(const int16_t enc[7], uint32_t buttons)
         } else if (ui.mode == MODE_EDIT) {
             seq.global_root = (uint8_t)((seq.global_root + 12 + (d % 12)) % 12);
         } else if (ui.mode == MODE_ARP) {
-            if (ui.subpage[MODE_ARP] == 0U) seq_gen_preset_step(ui.track, d);
-            else step_u8(&ui.bake_len_idx, d, 0, 3);
+            if (ui.subpage[MODE_ARP] == 0U) {
+                seq_gen_preset_step(ui.track, d);
+                if (arp_src_empty()) set_toast("Source Empty");
+            } else {
+                step_u8(&ui.bake_len_idx, d, 0, 3);
+            }
         } else if (ui.mode == MODE_FX) {
             if (ui.subpage[MODE_FX] == 0U) {
                 seq_fx_slot_t *slot = &p->fx[ui.fx_slot];
@@ -2643,7 +2735,7 @@ UI_FN void handle_encoders(const int16_t enc[7], uint32_t buttons)
 
     if (enc[ENC_SELECT]) {
         int d = enc[ENC_SELECT];
-        if (sel_held) ui.sel_used = 1U;
+        if (glo_held) ui.sel_used = 1U;
         if (ui.mode == MODE_HOME) {
             if (ui.subpage[MODE_HOME] == 0U) {
                 toast_pat(step_u8(&tr->active_pat, d, 0, SEQ_PATTERNS - 1));
@@ -2665,7 +2757,10 @@ UI_FN void handle_encoders(const int16_t enc[7], uint32_t buttons)
             if (ui.subpage[MODE_ARP] == 0U) {
                 uint8_t np = (uint8_t)clamp_i((int)gen_ui_pos(p->gen.engine) + d, 0, SEQ_GEN_COUNT - 1);
                 uint8_t ne = gen_ui_ord[np];
-                if (ne != p->gen.engine) seq_gen_set_engine(ui.track, ne);
+                if (ne != p->gen.engine) {
+                    seq_gen_set_engine(ui.track, ne);
+                    if (arp_src_empty()) set_toast("Source Empty");
+                }
             } else {
                 step_u8(&ui.lab_tool, d, 0, 5);
             }
@@ -2722,43 +2817,46 @@ UI_FN void handle_encoders(const int16_t enc[7], uint32_t buttons)
             }
         }
     } else if (ui.mode == MODE_SEQ && ui.subpage[MODE_SEQ] == 0U) {
-        uint8_t s = ui.held_step < SEQ_MAX_STEPS ? ui.held_step : ui.cursor;
-        if (ui.held_step < SEQ_MAX_STEPS) ui.held_step_edited = 1U;
+        uint8_t holding = (ui.held_step < SEQ_MAX_STEPS) ? 1U : 0U;
+        uint8_t s = holding ? ui.held_step : ui.cursor;
         uint8_t is_note = (ui.lane == SEQ_LANE_TRIG || ui.lane == SEQ_LANE_PITCH) ? 1U : 0U;
         seq_lane_hdr_t *lh = &p->lanes[is_note ? SEQ_LANE_TRIG : ui.lane];
+        uint8_t step_mod = 0;
         if (is_note) {
-            if (sel_held) {
-                /* Hold SEL on Note lane -> secondary 4-knob layer (Gate / Prob / Ratchet / Micro)! */
+            if (glo_held) {
+                /* Hold GLO on Note lane -> secondary 4-knob layer (Gate / Prob / Ratchet / Micro)! */
                 ui.sel_used = 1U;
                 seq_trig_step_t *st = &p->trig[s];
                 if (k[0]) { uint8_t g = st->gate ? st->gate : 12U; st->gate = (uint8_t)clamp_i((int)g + k[0] * 2, 2, 96); }
                 step_u8(&st->prob, k[1] * 5, 0, 100);
                 if (k[2]) st->flags = seq_trig_set_ratchet(st->flags, (uint8_t)clamp_i((int)seq_trig_ratchet(st->flags) + k[2], 1, 8));
                 if (k[3]) st->micro = (int8_t)clamp_i((int)st->micro + k[3], -12, 11);
+                step_mod = 1U;
             } else {
-                /* Primary 4-knob layer on Note lane -> Note (auto-activates step!) / Chord / Invert / Scale! */
+                /* Primary 4-knob layer on Note lane -> Note / Chord / Invert / Scale! */
                 uint8_t plen = p->lanes[SEQ_LANE_PITCH].length ? p->lanes[SEQ_LANE_PITCH].length : 1U;
                 seq_pitch_step_t *ps = &p->pitch[s % plen];
                 if (k[0]) {
                     step_u8(&ps->note, k[0], 12, 108);
-                    p->trig[s].flags |= SEQ_TRIG_ACTIVE;
+                    if (!holding) p->trig[s].flags |= SEQ_TRIG_ACTIVE;
                     if (!seq.playing) {
                         uint8_t vlen = p->lanes[SEQ_LANE_VEL].length ? p->lanes[SEQ_LANE_VEL].length : 1U;
                         seq_audio_note_on(ui.track, ps->note, p->vel[s % vlen]);
                         seq_audio_note_off(ui.track, ps->note);
                     }
+                    step_mod = 1U;
                 }
-                if (k[1]) ps->chord_inv = (uint8_t)((ps->chord_inv & 0xF0U) | (uint8_t)clamp_i((int)(ps->chord_inv & 15U) + k[1], 0, SEQ_CHORD_COUNT - 1));
-                if (k[2]) ps->chord_inv = (uint8_t)((ps->chord_inv & 0x0FU) | ((uint8_t)clamp_i((int)((ps->chord_inv >> 4) & 3U) + k[2], 0, 3) << 4));
+                if (k[1]) { ps->chord_inv = (uint8_t)((ps->chord_inv & 0xF0U) | (uint8_t)clamp_i((int)(ps->chord_inv & 15U) + k[1], 0, SEQ_CHORD_COUNT - 1)); step_mod = 1U; }
+                if (k[2]) { ps->chord_inv = (uint8_t)((ps->chord_inv & 0x0FU) | ((uint8_t)clamp_i((int)((ps->chord_inv >> 4) & 3U) + k[2], 0, 3) << 4)); step_mod = 1U; }
                 if (k[3]) tr->scale_lock = (k[3] > 0) ? 1U : 0U;
             }
         } else if (ui.lane == SEQ_LANE_VEL) {
-            step_u8(&p->vel[s], k[0] * 4, 1, 127);
-            if (k[1]) { if (k[1] > 0) p->trig[s].flags |= SEQ_TRIG_ACCENT; else p->trig[s].flags &= ~SEQ_TRIG_ACCENT; }
-            if (k[2]) { if (k[2] > 0) p->trig[s].flags |= SEQ_TRIG_TIE; else p->trig[s].flags &= ~SEQ_TRIG_TIE; }
+            if (k[0]) { step_u8(&p->vel[s], k[0] * 4, 1, 127); step_mod = 1U; }
+            if (k[1]) { if (k[1] > 0) p->trig[s].flags |= SEQ_TRIG_ACCENT; else p->trig[s].flags &= ~SEQ_TRIG_ACCENT; step_mod = 1U; }
+            if (k[2]) { if (k[2] > 0) p->trig[s].flags |= SEQ_TRIG_TIE; else p->trig[s].flags &= ~SEQ_TRIG_TIE; step_mod = 1U; }
             step_u8(&lh->length, k[3], 1, SEQ_MAX_STEPS);
         } else if (ui.lane == SEQ_LANE_OCT) {
-            if (k[0]) p->oct[s] = (int8_t)clamp_i((int)p->oct[s] + k[0], -3, 3);
+            if (k[0]) { p->oct[s] = (int8_t)clamp_i((int)p->oct[s] + k[0], -3, 3); step_mod = 1U; }
             step_u8(&lh->length, k[1], 1, SEQ_MAX_STEPS);
             step_u8(&lh->dir, k[2], 0, SEQ_DIR_COUNT - 1);
             step_u8(&lh->div, k[3], 0, SEQ_DIV_COUNT - 1);
@@ -2768,13 +2866,16 @@ UI_FN void handle_encoders(const int16_t enc[7], uint32_t buttons)
             if (k[0]) {
                 int nv = ((arr[s] > 127U) ? 64 : (int)arr[s]) + k[0] * 4;
                 arr[s] = (nv < 0) ? 255U : (uint8_t)clamp_i(nv, 0, 127);
+                step_mod = 1U;
             }
             step_u8(&p->mod_cc[mi], k[1], 0, 127);
             step_u8(&lh->length, k[2], 1, SEQ_MAX_STEPS);
             step_u8(&lh->div, k[3], 0, SEQ_DIV_COUNT - 1);
         } else {
             edit_aux_knobs(p, s, k);
+            step_mod = 1U;
         }
+        if (holding && step_mod) ui.held_step_edited = 1U;
     } else if (ui.mode == MODE_SEQ && ui.subpage[MODE_SEQ] == 1U) {
         seq_lane_hdr_t *lh = &p->lanes[ui.lane];
         step_u8(&lh->length, k[0], 1, SEQ_MAX_STEPS);
@@ -2865,11 +2966,13 @@ UI_FN void handle_encoders(const int16_t enc[7], uint32_t buttons)
             }
             step_u8(&mr->dst_param, k[2], 0, SEQ_MDST_COUNT - 1);
             step_i8(&mr->amount, k[3] * 5, -100, 100);
+            if ((k[0] || k[1]) && mod_src_empty(mr)) set_toast("Source Empty");
         }
     } else if (ui.mode == MODE_ARP) {
         if (ui.subpage[MODE_ARP] == 0U) {
             if (p->gen.engine == SEQ_GEN_OFF) seq_gen_set_engine(ui.track, SEQ_GEN_EUCLID);
             for (uint8_t i = 0; i < 4U; ++i) if (k[i]) seq_gen_edit_param(ui.track, i, k[i]);
+            if ((k[0] || k[1]) && arp_src_empty()) set_toast("Source Empty");
         } else {
             step_u8(&ui.bake_len_idx, k[0], 0, 3);
             if (k[1]) ui.bake_keep = (k[1] > 0) ? 1U : 0U;
@@ -2883,20 +2986,16 @@ UI_FN void handle_buttons(uint32_t btns)
 {
     uint32_t pressed = btns & ~ui.prev_buttons;
     uint32_t released = ui.prev_buttons & ~btns;
-    uint8_t sel_held = (btns & (1U << BTN_SEL)) ? 1U : 0U;
+    uint8_t glo_held = (btns & (1U << BTN_GLO)) ? 1U : 0U;
 
-    if (pressed & (1U << BTN_SEL)) { ui.sel_used = 0; ui.dirty = 1U; }
-    if (released & (1U << BTN_SEL)) {
-        if (!ui.sel_used) {
-            /* Tap SEL opens & cycles Global Conductor Hub (Tonnetz / Energy / Groove)! */
-            switch_or_cycle_mode(MODE_COND);
-        }
+    if (pressed & (1U << BTN_GLO)) { ui.sel_used = 0; ui.dirty = 1U; }
+    if (released & (1U << BTN_GLO)) {
+        if (!ui.sel_used) switch_or_cycle_mode(MODE_GLO);
         ui.dirty = 1U;
     }
 
     /* Universal MIDI Panic combo: OCT- + OCT+ pressed together on ANY page!
-     * Single OCT-/OCT+ taps fire on release (like SEL) so pressing one slightly
-     * before the other NEVER triggers an unintended single-button side effect! */
+     * Single OCT-/OCT+ taps fire on release so staggered press NEVER causes side effects. */
     const uint32_t oct_both = (1U << BTN_OCT_DN) | (1U << BTN_OCT_UP);
     if ((btns & oct_both) == oct_both && (pressed & oct_both)) {
         ui.oct_combo_used = 1U;
@@ -2906,59 +3005,132 @@ UI_FN void handle_buttons(uint32_t btns)
         return;
     }
 
-    uint8_t oct_up_tap = ((released & (1U << BTN_OCT_UP)) && !ui.oct_combo_used && !sel_held) ? 1U : 0U;
-    uint8_t oct_dn_tap = ((released & (1U << BTN_OCT_DN)) && !ui.oct_combo_used && !sel_held) ? 1U : 0U;
+    uint8_t oct_up_tap = ((released & (1U << BTN_OCT_UP)) && !ui.oct_combo_used && !glo_held) ? 1U : 0U;
+    uint8_t oct_dn_tap = ((released & (1U << BTN_OCT_DN)) && !ui.oct_combo_used && !glo_held) ? 1U : 0U;
     if (!(btns & oct_both)) ui.oct_combo_used = 0U;
 
     if (!pressed && !oct_up_tap && !oct_dn_tap) return;
 
-    if (sel_held) {
+    if (glo_held) {
+        seq_pattern_t *p = seq_track_pat(ui.track);
         if (pressed & (1U << BTN_PLAY)) { ui.sel_used = 1U; seq_core_resync_lanes(); set_toast("Lanes Resynced"); return; }
-        if (pressed & (1U << BTN_GLO))  { ui.sel_used = 1U; seq_core_tap_tempo(fm1_millis()); set_toast("Tap Tempo"); return; }
         if (pressed & (1U << BTN_SEQ))  { ui.sel_used = 1U; seq_core_clear_lane(ui.track, ui.lane); set_toast("Lane Cleared"); return; }
         if (pressed & (1U << BTN_FX))   {
             ui.sel_used = 1U;
-            seq_pattern_t *pt = seq_track_pat(ui.track);
-            pt->fx_bypass = !pt->fx_bypass;
-            set_toast(pt->fx_bypass ? "FX Bypassed" : "FX Active");
+            p->fx_bypass = !p->fx_bypass;
+            toast_yn(p->fx_bypass, "FX Bypassed", "FX Active");
             return;
         }
         if (pressed & (1U << BTN_ENV))  { ui.sel_used = 1U; seq_core_reset_accum(ui.track); set_toast("Accum Reset"); return; }
         if (pressed & (1U << BTN_LFO))  { ui.sel_used = 1U; seq_fx_reset_lfos(); set_toast("LFO Reset"); return; }
         if (pressed & (1U << BTN_ARP))  { ui.sel_used = 1U; do_bake_current_track(); return; }
-        if (pressed & (1U << BTN_OCT_DN)) {
+        if (pressed & (1U << BTN_HOME)) {
             ui.sel_used = 1U;
-            ui.oct_combo_used = 1U;
-            if (ui.mode == MODE_SEQ && !(seq.recording && !seq.playing)) {
-                seq_pattern_t *p = seq_track_pat(ui.track);
-                uint8_t s = ui.cursor;
-                if (ui.lane == SEQ_LANE_TRIG || ui.lane == SEQ_LANE_PITCH) { p->trig[s].flags &= ~SEQ_TRIG_ACTIVE; set_toast("Step Cleared"); }
-                else if (ui.lane == SEQ_LANE_OCT)  { p->oct[s] = 0; set_toast("Octave Reset"); }
-                else if (ui.lane == SEQ_LANE_MODA) { p->moda[s] = 255U; set_toast("Mod A Skipped"); }
-                else if (ui.lane == SEQ_LANE_MODB) { p->modb[s] = 255U; set_toast("Mod B Skipped"); }
-                else if (ui.lane == SEQ_LANE_AUX)  { p->aux[s].op = SEQ_AUX_NONE; set_toast("Aux Cleared"); }
-                else                               { p->vel[s] = 100U; set_toast("Velocity Reset"); }
-            } else {
-                step_i8(&ui.kbd_octave, -1, -2, 2); ui.dirty = 1U;
-            }
+            seq.tracks[ui.track].muted = !seq.tracks[ui.track].muted;
+            toast_yn(seq.tracks[ui.track].muted, "Track Muted", "Track Active");
             return;
         }
         if (pressed & (1U << BTN_OCT_UP)) {
             ui.sel_used = 1U;
             ui.oct_combo_used = 1U;
-            if (ui.mode == MODE_SEQ && !(seq.recording && !seq.playing)) {
-                seq_pattern_t *p = seq_track_pat(ui.track);
-                p->trig[ui.cursor].flags ^= SEQ_TRIG_TIE;
-                toast_yn(p->trig[ui.cursor].flags & SEQ_TRIG_TIE, "Tie On", "Tie Off");
-            } else {
-                step_i8(&ui.kbd_octave, 1, -2, 2); ui.dirty = 1U;
+            switch (ui.mode) {
+            case MODE_SEQ:
+                if (ui.subpage[MODE_SEQ] == 0U && !(seq.recording && !seq.playing)) {
+                    p->trig[ui.cursor].flags ^= SEQ_TRIG_TIE;
+                    toast_yn(p->trig[ui.cursor].flags & SEQ_TRIG_TIE, "Tie On", "Tie Off");
+                } else {
+                    seq_core_resync_lanes(); set_toast("Lanes Resynced");
+                }
+                break;
+            case MODE_ARP:
+                if (ui.subpage[MODE_ARP] == 1U && ui.lab_tool > 0U) {
+                    static const char *const done_msg[5] = {
+                        "Rotated +1", "Rotated -1", "Reversed", "Inverted", "Humanized"
+                    };
+                    seq_core_transform_pattern(ui.track, (uint8_t)(ui.lab_tool - 1U));
+                    set_toast(done_msg[(ui.lab_tool - 1U) % 5U]);
+                } else {
+                    request_bake_confirm();
+                }
+                break;
+            case MODE_FX:
+                if (ui.subpage[MODE_FX] == 0U) { p->fx_bypass = 0; set_toast("FX Active"); }
+                break;
+            case MODE_ENV:
+                seq.tables[ui.tbl_idx].rows[ui.tbl_row].cmd = SEQ_TBL_RETRIG;
+                ui.tbl_row = (uint8_t)((ui.tbl_row + 1U) % SEQ_TABLE_ROWS);
+                break;
+            case MODE_LFO:
+                if (ui.subpage[MODE_LFO] == 0U) { seq_fx_reset_lfos(); set_toast("LFO Synced"); }
+                break;
+            case MODE_COND:
+                if (ui.subpage[MODE_COND] == 1U) { seq.energy.live_level = seq.energy.level; set_toast("Energy Synced"); }
+                else if (ui.subpage[MODE_COND] == 2U) { seq_core_resync_lanes(); set_toast("Lanes Resynced"); }
+                break;
+            case MODE_GLO:
+                if (ui.glo_row == 2U) {
+                    if (ui.ble_action == 0U) { (void)fm1_ble_scan(); set_toast("BLE Scanning..."); }
+                    else if (ui.ble_action == 1U) { (void)fm1_ble_connect(ui.ble_sel); set_toast("BLE Connecting"); }
+                    else open_confirm(CONFIRM_BLE_DISCONNECT, "Disconnect BLE?", "Drops wireless MIDI link");
+                } else {
+                    (void)seq_store_save_globals(); set_toast("Settings Saved");
+                }
+                break;
+            default: break;
             }
+            ui.dirty = 1U;
             return;
         }
-        if (pressed & (1U << BTN_HOME)) {
+        if (pressed & (1U << BTN_OCT_DN)) {
             ui.sel_used = 1U;
-            seq.tracks[ui.track].muted = !seq.tracks[ui.track].muted;
-            toast_yn(seq.tracks[ui.track].muted, "Track Muted", "Track Active");
+            ui.oct_combo_used = 1U;
+            switch (ui.mode) {
+            case MODE_SEQ:
+                if (ui.subpage[MODE_SEQ] == 0U && !(seq.recording && !seq.playing)) {
+                    uint8_t s = ui.cursor;
+                    if (ui.lane == SEQ_LANE_TRIG || ui.lane == SEQ_LANE_PITCH) { p->trig[s].flags &= ~SEQ_TRIG_ACTIVE; set_toast("Step Cleared"); }
+                    else if (ui.lane == SEQ_LANE_OCT)  { p->oct[s] = 0; set_toast("Octave Reset"); }
+                    else if (ui.lane == SEQ_LANE_MODA) { p->moda[s] = 255U; set_toast("Mod A Skipped"); }
+                    else if (ui.lane == SEQ_LANE_MODB) { p->modb[s] = 255U; set_toast("Mod B Skipped"); }
+                    else if (ui.lane == SEQ_LANE_AUX)  { p->aux[s].op = SEQ_AUX_NONE; set_toast("Aux Cleared"); }
+                    else                               { p->vel[s] = 100U; set_toast("Velocity Reset"); }
+                }
+                break;
+            case MODE_ARP:
+                if (ui.subpage[MODE_ARP] == 0U && p->gen.engine != SEQ_GEN_OFF) {
+                    seq_gen_set_engine(ui.track, SEQ_GEN_OFF); set_toast("Engine Off");
+                }
+                break;
+            case MODE_FX:
+                if (ui.subpage[MODE_FX] == 0U) {
+                    if (!p->fx_bypass && p->fx[ui.fx_slot].type != SEQ_FX_OFF)
+                        open_confirm(CONFIRM_CLEAR_FX, "Clear FX Slot?", "Removes effect in slot");
+                    else { p->fx_bypass = 1U; set_toast("FX Bypassed"); }
+                }
+                break;
+            case MODE_ENV: {
+                seq_table_row_t *r = &seq.tables[ui.tbl_idx].rows[ui.tbl_row];
+                r->pitch = 0; r->vel = 0; r->cc_val = 255U; r->cmd = SEQ_TBL_NOP;
+                set_toast("Row Cleared");
+                break;
+            }
+            case MODE_LFO:
+                if (ui.subpage[MODE_LFO] == 0U) {
+                    p->lfo[ui.lfo_idx & 3U].depth = 0;
+                    char msg[16] = "LFO "; msg[4] = (char)('1' + (ui.lfo_idx & 3U));
+                    strcpy(msg + 5, " Off"); set_toast(msg);
+                }
+                break;
+            case MODE_COND:
+                if (ui.subpage[MODE_COND] == 1U) { seq.energy.curve = 0; set_toast("Energy Manual"); }
+                else if (ui.subpage[MODE_COND] == 2U) { seq.groove.fill_active = 0; set_toast("Fill Off"); }
+                break;
+            case MODE_GLO:
+                if (ui.glo_row == 2U) open_confirm(CONFIRM_BLE_DISCONNECT, "Disconnect BLE?", "Drops wireless MIDI link");
+                break;
+            default: break;
+            }
+            ui.dirty = 1U;
             return;
         }
     }
@@ -2976,17 +3148,25 @@ UI_FN void handle_buttons(uint32_t btns)
         }
     }
 
-    for (uint8_t m = 0; m < MODE_COND; ++m) {
-        if (pressed & (1U << mode_btn[m])) switch_or_cycle_mode(m);
+    for (uint8_t m = 0; m < MODE_COUNT; ++m) {
+        if (m != MODE_GLO && (pressed & (1U << mode_btn[m]))) switch_or_cycle_mode(m);
     }
 
     if (pressed & (1U << BTN_PLAY)) { seq_core_play_toggle(); ui.dirty = 1U; }
     if (pressed & (1U << BTN_REC))  { seq.recording = !seq.recording; ui.dirty = 1U; }
 
-    /* Universal OCT+ (Confirm / Apply) and OCT- (Cancel / Clear / Back) across every UI page! */
+    /* OCT+ / OCT-: ALWAYS Keyboard Octave on every page with live musical keyboard! */
+    if ((oct_up_tap || oct_dn_tap) && ui_has_live_kbd()) {
+        step_i8(&ui.kbd_octave, oct_up_tap ? 1 : -1, -2, 2);
+        char om[10] = "Oct ";
+        fmt_int(om + 4, ui.kbd_octave);
+        set_toast(om);
+        ui.dirty = 1U;
+        return;
+    }
+
+    /* Non-keyboard pages: contextual OCT+ / OCT- (never jump blindly to HOME!). */
     if (oct_up_tap) {
-        seq_track_t *tr = &seq.tracks[ui.track];
-        seq_pattern_t *p = seq_track_pat(ui.track);
         switch (ui.mode) {
         case MODE_HOME:
             if (ui.subpage[MODE_HOME] == 0U) {
@@ -3006,72 +3186,26 @@ UI_FN void handle_buttons(uint32_t btns)
             break;
         case MODE_SEQ:
             if (ui.subpage[MODE_SEQ] == 0U) {
-                if (seq.recording && !seq.playing) step_i8(&ui.kbd_octave, 1, -2, 2);
-                else if (ui.step_page < 3U) { ui.step_page++; ui.cursor = (uint8_t)(ui.step_page * 16U + (ui.cursor & 15U)); }
+                if (ui.step_page < 3U) { ui.step_page++; ui.cursor = (uint8_t)(ui.step_page * 16U + (ui.cursor & 15U)); }
             } else {
                 seq_core_resync_lanes(); set_toast("Lanes Resynced");
             }
             break;
-        case MODE_EDIT:
-            if (ui.subpage[MODE_EDIT] == 0U) step_i8(&ui.kbd_octave, 1, -2, 2);
-            else { tr->scale_lock = 1U; set_toast("Scale Locked"); }
-            break;
-        case MODE_ARP:
-            if (ui.subpage[MODE_ARP] == 1U && ui.lab_tool > 0U) {
-                static const char *const done_msg[5] = {
-                    "Rotated +1", "Rotated -1", "Reversed", "Inverted", "Humanized"
-                };
-                seq_core_transform_pattern(ui.track, (uint8_t)(ui.lab_tool - 1U));
-                set_toast(done_msg[(ui.lab_tool - 1U) % 5U]);
+        case MODE_LFO: {
+            seq_mod_route_t *mr = &seq.mod_routes[ui.mod_idx & 7U];
+            if (mr->src_sig == SEQ_MSRC_OFF) {
+                mr->src_sig = SEQ_MSRC_PITCH; mr->dst_track = ui.track;
+                mr->src_track = (ui.track == 0U) ? 1U : 0U; mr->amount = 60;
+                set_toast("Cord Enabled");
             } else {
-                request_bake_confirm();
+                set_toast("Cord Active");
             }
             break;
-        case MODE_FX:
-            p->fx_bypass = 0;
-            set_toast("FX Active");
-            break;
-        case MODE_ENV:
-            seq.tables[ui.tbl_idx].rows[ui.tbl_row].cmd = SEQ_TBL_RETRIG;
-            ui.tbl_row = (uint8_t)((ui.tbl_row + 1U) % SEQ_TABLE_ROWS);
-            break;
-        case MODE_LFO:
-            if (ui.subpage[MODE_LFO] == 0U) {
-                seq_fx_reset_lfos();
-                set_toast("LFO Synced");
-            } else {
-                seq_mod_route_t *mr = &seq.mod_routes[ui.mod_idx & 7U];
-                if (mr->src_sig == SEQ_MSRC_OFF) {
-                    mr->src_sig = SEQ_MSRC_PITCH; mr->dst_track = ui.track;
-                    mr->src_track = (ui.track == 0U) ? 1U : 0U; mr->amount = 60;
-                    set_toast("Cord Enabled");
-                } else {
-                    set_toast("Cord Active");
-                }
-            }
-            break;
+        }
         case MODE_COND:
-            if (ui.subpage[MODE_COND] == 0U) {
-                seq.tonnetz.prog_root[seq.tonnetz.prog_step] = seq.tonnetz.root_pc;
-                seq.tonnetz.prog_minor[seq.tonnetz.prog_step] = seq.tonnetz.is_minor;
-                set_toast("Chord Stored");
-            } else if (ui.subpage[MODE_COND] == 1U) {
-                seq.energy.live_level = seq.energy.level;
-                set_toast("Energy Synced");
-            } else {
-                seq_core_resync_lanes();
-                set_toast("All Lanes Resynced");
-            }
-            break;
-        case MODE_GLO:
-            if (ui.glo_row == 2U) {
-                if (ui.ble_action == 0U) { (void)fm1_ble_scan(); set_toast("BLE Scanning..."); }
-                else if (ui.ble_action == 1U) { (void)fm1_ble_connect(ui.ble_sel); set_toast("BLE Connecting"); }
-                else open_confirm(CONFIRM_BLE_DISCONNECT, "Disconnect BLE?", "Drops wireless MIDI link");
-            } else {
-                (void)seq_store_save_globals();
-                set_toast("Settings Saved");
-            }
+            seq.tonnetz.prog_root[seq.tonnetz.prog_step] = seq.tonnetz.root_pc;
+            seq.tonnetz.prog_minor[seq.tonnetz.prog_step] = seq.tonnetz.is_minor;
+            set_toast("Chord Stored");
             break;
         case MODE_SAVE: {
             uint8_t act = ui.save_util < 6U ? ui.save_util : 0U;
@@ -3085,21 +3219,19 @@ UI_FN void handle_buttons(uint32_t btns)
             } else if (act == 3U) {
                 open_confirm_num(CONFIRM_CLEAR_TRACK, "Clear Track ", (unsigned)ui.track + 1U, "Erases active pattern");
             } else if (act == 4U) {
-                char t[28] = "Clear "; strcat(t, seq_lane_name(ui.lane)); strcat(t, " Lane?");
+                char t[28]; sb_s(sb_s(sb_s(t, "Clear "), seq_lane_name(ui.lane)), " Lane?");
                 open_confirm(CONFIRM_CLEAR_LANE, t, "Clears steps in lane");
             } else {
                 open_confirm_num(CONFIRM_ERASE_BANK, "Erase Bank ", (unsigned)ui.bank_sel + 1U, "Clears Flash slot");
             }
             break;
         }
-        default:
-            break;
+        default: break;
         }
         ui.dirty = 1U;
     }
 
     if (oct_dn_tap) {
-        seq_pattern_t *p = seq_track_pat(ui.track);
         switch (ui.mode) {
         case MODE_HOME:
             if (ui.subpage[MODE_HOME] == 0U) {
@@ -3107,74 +3239,24 @@ UI_FN void handle_buttons(uint32_t btns)
                 toast_yn(ui.track >= 8U, "Tracks 9 - 16", "Tracks 1 - 8");
             } else if (seq.song[ui.song_cursor].bars > 0U) {
                 seq.song[ui.song_cursor].bars = 0U; set_toast("Row Set To End");
-            } else {
-                ui.subpage[MODE_HOME] = 0U;
             }
             break;
         case MODE_SEQ:
-            if (ui.subpage[MODE_SEQ] == 0U) {
-                if (seq.recording && !seq.playing) step_i8(&ui.kbd_octave, -1, -2, 2);
-                else if (ui.step_page > 0U) { ui.step_page--; ui.cursor = (uint8_t)(ui.step_page * 16U + (ui.cursor & 15U)); }
-            } else {
-                ui.subpage[MODE_SEQ] = 0U;
-            }
-            break;
-        case MODE_EDIT:
-            step_i8(&ui.kbd_octave, -1, -2, 2);
-            break;
-        case MODE_ARP:
-            if (ui.subpage[MODE_ARP] == 1U) {
-                ui.subpage[MODE_ARP] = 0U;
-            } else if (p->gen.engine != SEQ_GEN_OFF) {
-                seq_gen_set_engine(ui.track, SEQ_GEN_OFF);
-                set_toast("Engine Off");
-            } else {
-                ui.mode = MODE_HOME;
+            if (ui.subpage[MODE_SEQ] == 0U && ui.step_page > 0U) {
+                ui.step_page--; ui.cursor = (uint8_t)(ui.step_page * 16U + (ui.cursor & 15U));
             }
             break;
         case MODE_FX:
-            if (ui.subpage[MODE_FX] == 1U) {
-                seq.punch_mask = 0;
-                seq.live_transpose = 0;
-                set_toast("Punch Cleared");
-            } else if (!p->fx_bypass && p->fx[ui.fx_slot].type != SEQ_FX_OFF) {
-                open_confirm(CONFIRM_CLEAR_FX, "Clear FX Slot?", "Removes effect in slot");
-            } else {
-                p->fx_bypass = 1U;
-                set_toast("FX Bypassed");
-            }
+            seq.punch_mask = 0; seq.live_transpose = 0; set_toast("Punch Cleared");
             break;
-        case MODE_ENV: {
-            seq_table_row_t *r = &seq.tables[ui.tbl_idx].rows[ui.tbl_row];
-            r->pitch = 0; r->vel = 0; r->cc_val = 255U; r->cmd = SEQ_TBL_NOP;
-            set_toast("Row Cleared");
-            break;
-        }
         case MODE_LFO:
-            if (ui.subpage[MODE_LFO] == 0U) {
-                p->lfo[ui.lfo_idx & 3U].depth = 0;
-                char msg[16] = "LFO "; msg[4] = (char)('1' + (ui.lfo_idx & 3U));
-                strcpy(msg + 5, " Off");
-                set_toast(msg);
-            } else {
-                seq.mod_routes[ui.mod_idx & 7U].src_sig = SEQ_MSRC_OFF;
-                set_toast("Cord Cleared");
-            }
+            seq.mod_routes[ui.mod_idx & 7U].src_sig = SEQ_MSRC_OFF;
+            set_toast("Cord Cleared");
             break;
         case MODE_COND:
-            if (ui.subpage[MODE_COND] == 0U) { seq_tonnetz_reset_home(); set_toast("Tonnetz Home"); }
-            else if (ui.subpage[MODE_COND] == 1U) { seq.energy.curve = 0; set_toast("Energy Manual"); }
-            else { seq.groove.fill_active = 0; set_toast("Fill Off"); }
+            seq_tonnetz_reset_home(); set_toast("Tonnetz Home");
             break;
-        case MODE_GLO:
-            if (ui.glo_row == 2U) open_confirm(CONFIRM_BLE_DISCONNECT, "Disconnect BLE?", "Drops wireless MIDI link");
-            else ui.mode = MODE_HOME;
-            break;
-        case MODE_SAVE:
-            ui.mode = MODE_HOME;
-            break;
-        default:
-            break;
+        default: break;
         }
         ui.dirty = 1U;
     }
@@ -3187,19 +3269,34 @@ UI_FN void handle_keys(uint32_t keys, uint32_t btns)
     uint32_t released = ui.prev_keys & ~keys;
     if (!pressed && !released) return;
 
-    uint8_t sel_held = (btns & (1U << BTN_SEL)) ? 1U : 0U;
+    uint8_t glo_held = (btns & (1U << BTN_GLO)) ? 1U : 0U;
     uint8_t save_held = (btns & (1U << BTN_SAVE)) ? 1U : 0U;
 
-    if (sel_held && pressed) {
-        /* SEL + white key 1..16 jumps directly to Track 1..16! */
+    if (glo_held && pressed) {
+        /* GLO + white key 1..16 = Jump to Track 1..16; GLO + any black key = Tap Tempo! */
+        ui.sel_used = 1U;
         for (uint8_t t = 0; t < SEQ_TRACKS; ++t) {
             if (pressed & (1U << white_keys[t])) {
                 ui.track = t;
-                ui.sel_used = 1U;
                 ui.dirty = 1U;
                 return;
             }
         }
+        seq_core_tap_tempo(fm1_millis());
+        set_toast("Tap Tempo");
+        ui.dirty = 1U;
+        return;
+    }
+
+    if (ui.mode == MODE_SAVE) {
+        /* SAVE page: white keys 1..16 pick Bank B1..B16, black keys 1..6 pick Action! */
+        for (uint8_t i = 0; i < 16U; ++i) {
+            if (pressed & (1U << white_keys[i])) { ui.bank_sel = i; ui.dirty = 1U; }
+        }
+        for (uint8_t i = 0; i < 6U; ++i) {
+            if (pressed & (1U << black_keys[i])) { ui.save_util = i; ui.dirty = 1U; }
+        }
+        return;
     }
 
     if (ui.mode == MODE_SEQ && !(seq.recording && !seq.playing)) {
@@ -3210,18 +3307,22 @@ UI_FN void handle_keys(uint32_t keys, uint32_t btns)
         for (uint8_t l = 0; l < 6U; ++l) {
             if (pressed & (1U << black_keys[l])) { ui.lane = seq_vis_lanes[l]; ui.dirty = 1U; }
         }
+        uint8_t ts = ui.held_step < SEQ_MAX_STEPS ? ui.held_step : ui.cursor;
         if (pressed & (1U << black_keys[7])) {
-            p->trig[ui.cursor].flags ^= SEQ_TRIG_ACCENT;
-            set_toast((p->trig[ui.cursor].flags & SEQ_TRIG_ACCENT) ? "Accent On" : "Accent Off");
+            p->trig[ts].flags ^= SEQ_TRIG_ACCENT;
+            if (ui.held_step < SEQ_MAX_STEPS) ui.held_step_edited = 1U;
+            toast_yn(p->trig[ts].flags & SEQ_TRIG_ACCENT, "Accent On", "Accent Off");
         }
         if (pressed & (1U << black_keys[8])) {
-            p->trig[ui.cursor].flags ^= SEQ_TRIG_TIE;
-            set_toast((p->trig[ui.cursor].flags & SEQ_TRIG_TIE) ? "Tie On" : "Tie Off");
+            p->trig[ts].flags ^= SEQ_TRIG_TIE;
+            if (ui.held_step < SEQ_MAX_STEPS) ui.held_step_edited = 1U;
+            toast_yn(p->trig[ts].flags & SEQ_TRIG_TIE, "Tie On", "Tie Off");
         }
         if (pressed & (1U << black_keys[9])) {
-            uint8_t nr = (uint8_t)((seq_trig_ratchet(p->trig[ui.cursor].flags) % 4U) + 1U);
-            p->trig[ui.cursor].flags = seq_trig_set_ratchet(p->trig[ui.cursor].flags, nr);
-            char rb[14] = "Ratchet "; fmt_uint(rb + 8, nr); strcat(rb, "x");
+            uint8_t nr = (uint8_t)((seq_trig_ratchet(p->trig[ts].flags) % 4U) + 1U);
+            p->trig[ts].flags = seq_trig_set_ratchet(p->trig[ts].flags, nr);
+            if (ui.held_step < SEQ_MAX_STEPS) ui.held_step_edited = 1U;
+            char rb[14]; sb_s(sb_u(sb_s(rb, "Ratchet "), nr), "x");
             set_toast(rb);
         }
         if ((pressed | released) & (1U << black_keys[10])) {
@@ -3240,14 +3341,25 @@ UI_FN void handle_keys(uint32_t keys, uint32_t btns)
             }
             if (released & (1U << k)) {
                 if (ui.held_step == s) {
-                    if (!ui.held_step_edited && (ui.lane == SEQ_LANE_TRIG || ui.lane == SEQ_LANE_PITCH)) {
-                        p->trig[s].flags ^= SEQ_TRIG_ACTIVE;
-                        if ((p->trig[s].flags & SEQ_TRIG_ACTIVE) && !seq.playing) {
-                            uint8_t pl = p->lanes[SEQ_LANE_PITCH].length;
-                            uint8_t note = p->pitch[pl ? (s % pl) : 0U].note;
-                            seq_audio_note_on(ui.track, note, 100U);
-                            seq_audio_note_off(ui.track, note);
+                    uint8_t created = 0;
+                    if (ui.held_step_edited) {
+                        /* Elektron-style P-lock release: empty step -> create active note; active -> keep modified! */
+                        if (!(p->trig[s].flags & SEQ_TRIG_ACTIVE)) {
+                            p->trig[s].flags |= SEQ_TRIG_ACTIVE;
+                            created = 1U;
                         }
+                    } else if (ui.lane == SEQ_LANE_TRIG || ui.lane == SEQ_LANE_PITCH) {
+                        p->trig[s].flags ^= SEQ_TRIG_ACTIVE;
+                        if (p->trig[s].flags & SEQ_TRIG_ACTIVE) created = 1U;
+                    }
+                    if (created && !seq.playing) {
+                        uint8_t pl = p->lanes[SEQ_LANE_PITCH].length;
+                        uint8_t ol = p->lanes[SEQ_LANE_OCT].length;
+                        uint8_t vl = p->lanes[SEQ_LANE_VEL].length;
+                        int nn = (int)p->pitch[pl ? (s % pl) : 0U].note + (int)p->oct[ol ? (s % ol) : 0U] * 12;
+                        uint8_t note = (uint8_t)clamp_i(nn, 0, 127);
+                        seq_audio_note_on(ui.track, note, p->vel[vl ? (s % vl) : 0U]);
+                        seq_audio_note_off(ui.track, note);
                     }
                     ui.held_step = 255U;
                     ui.dirty = 1U;
@@ -3301,7 +3413,7 @@ UI_FN void handle_keys(uint32_t keys, uint32_t btns)
                     mr->dst_track = t;
                     if (mr->src_sig == SEQ_MSRC_OFF) mr->src_sig = SEQ_MSRC_PITCH;
                     if (mr->amount == 0) mr->amount = 60;
-                    set_toast("Patched Cord!");
+                    toast_yn(mod_src_empty(mr), "Source Empty", "Patched Cord!");
                 }
                 ui.dirty = 1U;
             }
@@ -3480,7 +3592,7 @@ UI_PUB void seq_ui_control(void)
     fm1_controls_read(&c);
     {
         uint16_t k = c.knob;
-        uint8_t sel_held = (c.buttons & (1U << BTN_SEL)) ? 1U : 0U;
+        uint8_t glo_held = (c.buttons & (1U << BTN_GLO)) ? 1U : 0U;
         if (!ui.master_init) {
             ui.master_init = 1U;
             ui.master_anchor = k;
@@ -3490,8 +3602,8 @@ UI_PUB void seq_ui_control(void)
                 seq.master_adc = k;
                 seq_core_sync_audio_cfg();
             }
-        } else if (sel_held) {
-            /* SEL + MASTER = Audition Volume (0..100%) with pickup so BPM never jumps! */
+        } else if (glo_held) {
+            /* GLO + MASTER = Audition Volume (0..100%) with pickup so BPM never jumps! */
             int d_anc = (int)k - (int)ui.master_anchor; if (d_anc < 0) d_anc = -d_anc;
             int d_lst = (int)k - (int)ui.master_last;   if (d_lst < 0) d_lst = -d_lst;
             if (!ui.master_vol_active && d_anc >= 12) ui.master_vol_active = 1U;

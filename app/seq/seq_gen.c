@@ -197,7 +197,7 @@ static SZ_FN void read_pat_step(const seq_pattern_t *p, uint8_t s, pat_ev_t *ev)
     ev->accent    = (p->trig[s].flags & SEQ_TRIG_ACCENT) ? 1U : 0U;
 }
 
-static SZ_FN uint8_t pat_pick_active(const seq_pattern_t *p, uint16_t seq_idx, pat_ev_t *ev)
+static SZ_NI uint8_t pat_pick_active(const seq_pattern_t *p, uint16_t seq_idx, pat_ev_t *ev)
 {
     uint8_t tlen = lane_len(p, SEQ_LANE_TRIG);
     uint8_t cnt = pat_count_active(p, tlen);
@@ -221,7 +221,68 @@ static SZ_FN uint8_t pat_pick_active(const seq_pattern_t *p, uint16_t seq_idx, p
     return 0;
 }
 
-static SZ_FN void extract_motif_ev(const seq_pattern_t *p, uint8_t n, pat_ev_t out[16])
+/* Optional melodic pitch engine for Euclid & Interf. (0=Fix/Drum, 1=Scale, 2=Triad)! */
+static SZ_NI uint8_t gen_pmode(const seq_gen_cfg_t *g)
+{
+    if (g->engine == SEQ_GEN_EUCLID) return g->submode % 3U;
+    if (g->engine == SEQ_GEN_SCHILLINGER && g->submode == 0U) return (uint8_t)((g->p4 >> 2) & 3U) % 3U;
+    return 0U;
+}
+
+SZ_NI const char *seq_gen_pmode_name(const seq_gen_cfg_t *g)
+{
+    static const char *const nm[3] = { "Fix", "Scl", "Tri" };
+    return nm[gen_pmode(g)];
+}
+
+static SZ_NI void pick_melodic_ev(const seq_pattern_t *p, uint8_t pmode, uint16_t idx, uint8_t accented, pat_ev_t *ev)
+{
+    uint8_t src_cnt = pat_pick_active(p, idx, ev);
+    if (pmode == 0U || src_cnt > 1U) return;
+    int base = src_cnt ? (int)ev->note : (60 + (int)(seq.global_root % 12U));
+    if (pmode == 1U) {
+        static const int8_t contour[8] = { 0, 2, 4, 7, 9, 7, 4, 2 };
+        int n = base + (accented ? 0 : (int)contour[idx & 7U]);
+        ev->note = seq_quantize_note((uint8_t)clamp_i(n, 24, 108), seq.global_root, seq.global_scale);
+    } else {
+        uint8_t pcs[3]; seq_tonnetz_triad_pcs(pcs);
+        uint8_t deg = accented ? 0U : (uint8_t)(idx % 3U);
+        int oct = (base / 12) * 12 + ((idx % 6U >= 3U && !accented) ? 12 : 0);
+        ev->note = (uint8_t)clamp_i(oct + (int)pcs[deg], 24, 108);
+    }
+}
+
+/* Musical phrase rhythm for Grammar: extracts sparse seed rhythm or builds breathing Euclidean phrase! */
+static SZ_NI uint8_t grammar_phrase_info(const seq_pattern_t *p, uint8_t cn, uint8_t *out_first)
+{
+    uint8_t tlen = lane_len(p, SEQ_LANE_TRIG);
+    uint8_t cnt = 0, first = 0, last = 0;
+    for (uint8_t s = 0; s < tlen && s < 16U; ++s) {
+        if (p->trig[s].flags & SEQ_TRIG_ACTIVE) {
+            if (cnt == 0U) first = s;
+            last = s;
+            if (++cnt >= cn) break;
+        }
+    }
+    if (out_first) *out_first = (cnt >= 2U) ? first : 255U;
+    if (cnt >= 2U) {
+        int sp = (int)last - (int)first + 2;
+        if (sp < (int)cn + 1) sp = (int)cn + 1;
+        if (sp > (int)tlen) sp = (int)tlen;
+        if (sp > 16) sp = 16;
+        return (uint8_t)sp;
+    }
+    return (uint8_t)clamp_i((int)cn + (int)(cn >> 1) + 1, 4, 16);
+}
+
+SZ_NI uint8_t seq_gen_grammar_span(uint8_t track)
+{
+    if (track >= SEQ_TRACKS) return 8U;
+    const seq_pattern_t *p = seq_track_pat(track);
+    return grammar_phrase_info(p, seq_gen_grammar_cell_eff(track), NULL);
+}
+
+static SZ_NI void extract_motif_ev(const seq_pattern_t *p, uint8_t n, pat_ev_t out[16])
 {
     static const uint8_t fb[8] = { 60, 62, 64, 67, 69, 72, 74, 76 };
     if (n > 16U) n = 16U;
@@ -245,6 +306,15 @@ static SZ_FN void extract_motif_ev(const seq_pattern_t *p, uint8_t n, pat_ev_t o
             out[i].note = seq_quantize_note((uint8_t)clamp_i(bn, 24, 108), seq.global_root, seq.global_scale);
             out[i].vel = 96U;
         }
+    } else if (got == 1U) {
+        /* 1-note seed: expand musically around that root in scale instead of jumping 3 octaves! */
+        static const uint8_t off1[8] = { 0, 2, 4, 7, 9, 12, 14, 16 };
+        while (got < n) {
+            out[got] = out[0];
+            int nn = (int)out[0].note + (int)off1[got & 7U] + ((got >= 8U) ? 12 : 0);
+            out[got].note = seq_quantize_note((uint8_t)clamp_i(nn, 24, 108), seq.global_root, seq.global_scale);
+            ++got;
+        }
     } else {
         uint8_t base = got;
         while (got < n) {
@@ -255,7 +325,7 @@ static SZ_FN void extract_motif_ev(const seq_pattern_t *p, uint8_t n, pat_ev_t o
     }
 }
 
-SZ_FN uint8_t seq_gen_euclid_hit(uint8_t step, uint8_t pulses, uint8_t steps, uint8_t rot)
+SZ_NI uint8_t seq_gen_euclid_hit(uint8_t step, uint8_t pulses, uint8_t steps, uint8_t rot)
 {
     if (steps < 2U) steps = 2U;
     if (pulses == 0U) return 0;
@@ -386,7 +456,7 @@ SZ_NI void seq_gen_preset_step(uint8_t track, int d)
         seq_gen_set_engine(track, SEQ_GEN_EUCLID);
         /* fall through */
     case SEQ_GEN_EUCLID:
-        seq_gen_edit_param(track, 2U, d);
+        g->submode = (uint8_t)((g->submode + 3U + (d % 3)) % 3U);
         break;
     case SEQ_GEN_CHANGE_RING:
         seq_gen_cr_scrub(track, d);
@@ -396,7 +466,10 @@ SZ_NI void seq_gen_preset_step(uint8_t track, int d)
         break;
     case SEQ_GEN_SCHILLINGER:
         if (g->submode) g->p4 = (uint8_t)clamp_i((int)g->p4 + d, 0, 24);
-        else g->p4 = (uint8_t)((((((g->p4 >> 4) & 15U) + 16U + (d % 16)) & 15U) << 4) | (g->p4 & 3U));
+        else {
+            uint8_t pm = (uint8_t)((((g->p4 >> 2) & 3U) + 3U + (d % 3)) % 3U);
+            g->p4 = (uint8_t)((g->p4 & 0xF3U) | (pm << 2));
+        }
         break;
     case SEQ_GEN_TONNETZ: {
         uint8_t len = seq.tonnetz.prog_len ? seq.tonnetz.prog_len : 1U;
@@ -618,7 +691,7 @@ static SZ_FN void step_clamped(uint8_t *v, int delta, int lo, int hi)
     *v = (uint8_t)clamp_i((int)*v + delta, lo, hi);
 }
 
-SZ_FN void seq_gen_edit_param(uint8_t track, uint8_t idx, int delta)
+SZ_NI void seq_gen_edit_param(uint8_t track, uint8_t idx, int delta)
 {
     if (track >= SEQ_TRACKS || !delta || idx >= 4U) return;
     seq_gen_cfg_t *g = &seq_track_pat(track)->gen;
@@ -682,7 +755,7 @@ SZ_FN void seq_gen_edit_param(uint8_t track, uint8_t idx, int delta)
                         g->submode = 0U; g->p1 = 5U; g->p2 = 3U; g->p3 = 0U; g->p4 = (uint8_t)nm;
                         seq_gen_reset_rt(track);
                     } else {
-                        g->p4 = (uint8_t)((g->p4 & 0xF0U) | (uint8_t)nm);
+                        g->p4 = (uint8_t)((g->p4 & 0xFCU) | (uint8_t)nm);
                     }
                 }
             }
@@ -921,26 +994,33 @@ static SZ_FN void eval_engine_internal(uint8_t track, const seq_pattern_t *p, se
         uint8_t rot = (uint8_t)(g->p3 % steps);
         uint16_t s = rt->sch_step++;
         if (!seq_gen_euclid_hit((uint8_t)(s % steps), pulses, steps, rot)) goto no_fire;
+        uint8_t acc_pos = ((s % steps) == rot) ? 1U : 0U;
         pat_ev_t ev;
-        pat_pick_active(p, rt->proc_cycle++, &ev);
+        pick_melodic_ev(p, gen_pmode(g), rt->proc_cycle++, acc_pos, &ev);
         out->note = apply_oct((int)ev.note + ((int)g->p4 - 2) * 12, ev.oct);
         out->chord_inv = ev.chord_inv;
         out->vel = ev.vel ? ev.vel : 96U;
         out->gate_ticks = ev.gate ? ev.gate : gate;
-        out->accent = ev.accent;
+        out->accent = (ev.accent || acc_pos) ? 1U : 0U;
         goto emit;
     }
 
-    /* ---------- ENGINE 1: CHANGE RINGING (CAMPANOLOGY) ---------- */
+    /* ---------- ENGINE 1: CHANGE RINGING (CAMPANOLOGY WITH HANDSTROKE GAP & EUCLID FILL) ---------- */
     if (g->engine == SEQ_GEN_CHANGE_RING) {
         uint8_t n = (uint8_t)clamp_i(g->p1, 4, 8);
-        uint8_t fire = (!has_trigs || trig_on) ? 1U : 0U;
-        if (!fire && g->p2 > 0U) {
-            if (g->p2 >= 100U) fire = 1U;
-            else if (g->p2 >= 75U) fire = ((trig_step & 3U) != 3U) ? 1U : 0U;
-            else if (g->p2 >= 50U) fire = ((trig_step & 1U) == 0U) ? 1U : 0U;
-            else fire = ((trig_step & 3U) == 0U) ? 1U : 0U;
+        uint8_t fire = 0;
+        if (g->p2 >= 100U) {
+            fire = 1U;
+        } else if (g->p2 == 0U) {
+            /* Pat mode: follow pattern triggers if present, else authentic campanology handstroke gap (n hits + 1 rest)! */
+            fire = has_trigs ? trig_on : (((rt->sch_step % (uint16_t)(n + 1U)) < n) ? 1U : 0U);
+        } else {
+            static const uint8_t fill_pulses[3] = { 5, 9, 12 };
+            uint8_t fi = g->p2 >= 75U ? 2U : g->p2 >= 50U ? 1U : 0U;
+            uint8_t ef = seq_gen_euclid_hit((uint8_t)(trig_step & 15U), fill_pulses[fi], 16U, (uint8_t)(g->p3 & 7U));
+            fire = has_trigs ? (trig_on || ef) : ef;
         }
+        rt->sch_step++;
         if (!fire) goto no_fire;
 
         pat_ev_t motif[16];
@@ -969,20 +1049,40 @@ static SZ_FN void eval_engine_internal(uint8_t track, const seq_pattern_t *p, se
         goto emit;
     }
 
-    /* ---------- ENGINE 2: EDITABLE MOTIVIC GRAMMAR (2..8 CUSTOM TRANSFORMATIONS, 2..16/ALL CELL) ---------- */
+    /* ---------- ENGINE 2: FREE-RHYTHM MOTIVIC GRAMMAR (2..8 CUSTOM TRANSFORMATIONS, 2..16/ALL CELL) ---------- */
     if (g->engine == SEQ_GEN_GRAMMAR) {
         uint8_t cn   = grammar_cell_for_pat(p);
         uint8_t slen = seq_gen_grammar_len(g);
-        uint8_t total = (uint8_t)(cn * slen);
-        uint8_t pos = (uint8_t)(rt->grammar_pos % total);
-        uint8_t sec = (uint8_t)(pos / cn);
-        uint8_t idx = (uint8_t)(pos % cn);
+        uint8_t first_t = 255U;
+        uint8_t span = grammar_phrase_info(p, cn, &first_t);
+        uint16_t total_steps = (uint16_t)span * (uint16_t)slen;
+        uint16_t stp = (uint16_t)(rt->sch_step % total_steps);
+        rt->sch_step++;
+        uint8_t sec = (uint8_t)(stp / span);
+        uint8_t s_in = (uint8_t)(stp % span);
         uint8_t op  = seq_gen_grammar_op(g, sec);
 
-        if (has_trigs && !trig_on) {
+        if (op == 6U) { rt->prev_src_fired = 0; goto no_fire; }
+
+        /* Determine rhythmic pulse inside the phrase (free of rigid full-pattern masking!):
+         * - >= 2 pattern trigs: mirrors the seed cell's real spacing (reversed in Rev!)
+         * - 0 or 1 pattern trig: breathing Euclidean phrase E(cn, span)! */
+        uint8_t rs_in = (op == 1U) ? (uint8_t)(span - 1U - s_in) : s_in;
+        uint8_t hit;
+        if (first_t < 16U) {
+            uint8_t ps = (uint8_t)((first_t + rs_in) % tlen);
+            hit = (rs_in < span - 1U && (p->trig[ps].flags & SEQ_TRIG_ACTIVE)) ? 1U : 0U;
+        } else {
+            hit = seq_gen_euclid_hit(rs_in, cn, span, 0U);
+        }
+        if (op == 4U && (s_in & 1U)) hit = 0; /* Half-Spd opens rhythmic breathing room */
+
+        if (!hit) {
             rt->prev_src_fired = 0;
+            /* True Ornament: fills empty spaces after notes with scale-aware neighbor tones! */
             if (op == 5U && rt->last_fired && rt->last_gen_note) {
-                int orn = clamp_i((int)rt->last_gen_note + 2, 24, 108);
+                int step_off = ((stp & 2U) ? -1 : 2);
+                int orn = clamp_i((int)rt->last_gen_note + step_off, 24, 108);
                 if (seq.tracks[track].scale_lock) orn = seq_quantize_note((uint8_t)orn, seq.global_root, seq.global_scale);
                 out->note = (uint8_t)orn; out->vel = 74U;
                 out->gate_ticks = (uint8_t)clamp_i((int)gate * 2 / 3, 4, 64);
@@ -991,8 +1091,8 @@ static SZ_FN void eval_engine_internal(uint8_t track, const seq_pattern_t *p, se
             goto no_fire;
         }
 
-        rt->grammar_pos = (uint8_t)((pos + 1U) % total);
-        if (op == 6U || (op == 4U && (idx & 1U))) { rt->prev_src_fired = 0; goto no_fire; }
+        uint8_t idx = (uint8_t)(rt->grammar_pos % cn);
+        rt->grammar_pos = (uint8_t)((idx + 1U) % cn);
 
         pat_ev_t cell[16];
         extract_motif_ev(p, cn, cell);
@@ -1006,15 +1106,15 @@ static SZ_FN void eval_engine_internal(uint8_t track, const seq_pattern_t *p, se
         if (seq.tracks[track].scale_lock) n = seq_quantize_note((uint8_t)n, seq.global_root, seq.global_scale);
 
         int v = trig_on ? (int)p->vel[trig_step % vlen] : (int)me->vel;
-        if (idx == 0U) v += 14;
-        else if (op == 5U) v -= 12;
+        if (s_in == 0U) v += 14;
+        else if (op == 5U) v -= 10;
         uint8_t bgate = (trig_on && p->trig[trig_step].gate) ? p->trig[trig_step].gate : (me->gate ? me->gate : gate);
 
         out->note = (uint8_t)n;
         out->chord_inv = me->chord_inv;
         out->vel = (uint8_t)clamp_i(v, 24, 127);
         out->gate_ticks = (op == 4U) ? (uint8_t)clamp_i((int)bgate * 2, 8, 120) : bgate;
-        out->accent = (idx == 0U && sec == 0U) ? 1U : 0U;
+        out->accent = (s_in == 0U && sec == 0U) ? 1U : 0U;
         rt->prev_src_fired = 1U;
         goto emit;
     }
@@ -1047,7 +1147,7 @@ static SZ_FN void eval_engine_internal(uint8_t track, const seq_pattern_t *p, se
             }
             if (hit) {
                 pat_ev_t ev;
-                pat_pick_active(p, rt->proc_cycle++, &ev);
+                pick_melodic_ev(p, gen_pmode(g), rt->proc_cycle++, vel >= 112U ? 1U : 0U, &ev);
                 out->fire = 1U;
                 out->note = apply_oct(ev.note, ev.oct);
                 out->chord_inv = ev.chord_inv;
@@ -1098,14 +1198,23 @@ static SZ_FN void eval_engine_internal(uint8_t track, const seq_pattern_t *p, se
 
     /* ---------- ENGINE 4: NEO-RIEMANNIAN TONNETZ & HARMONIC GRAVITY ---------- */
     if (g->engine == SEQ_GEN_TONNETZ) {
-        if (!(p->trig[trig_step].flags & SEQ_TRIG_ACTIVE)) { rt->last_fired = 0; return; }
+        uint8_t pcs[3]; seq_tonnetz_triad_pcs(pcs);
+        uint8_t auto_pulse = 0;
+        if (!has_trigs) {
+            /* Standalone harmonic pulse on empty pattern (Triad chords or syncopated arpeggio)! */
+            uint8_t pulses = (g->submode == 1U) ? (uint8_t)(2U + g->p1 / 34U)
+                                                : (uint8_t)clamp_i(3 + (int)g->p1 / 12, 3, 11);
+            if (!seq_gen_euclid_hit((uint8_t)(trig_step & 15U), pulses, 16U, (uint8_t)(g->seed & 15U))) goto no_fire;
+            auto_pulse = 1U;
+        } else if (!trig_on) {
+            goto no_fire;
+        }
         uint8_t plen = lane_len(p, SEQ_LANE_PITCH);
         uint8_t ps = is_live ? seq.tracks[track].rt[SEQ_LANE_PITCH].step : (uint8_t)(trig_step % plen);
         uint8_t vs = is_live ? seq.tracks[track].rt[SEQ_LANE_VEL].step   : (uint8_t)(trig_step % vlen);
         uint8_t os = is_live ? seq.tracks[track].rt[SEQ_LANE_OCT].step   : (uint8_t)(trig_step % olen);
-        uint8_t pcs[3]; seq_tonnetz_triad_pcs(pcs);
         int oct_shift = ((int)g->p4 - 2 + (int)p->oct[os]) * 12;
-        uint8_t base_n = p->pitch[ps].note;
+        uint8_t base_n = auto_pulse ? (uint8_t)(60U + pcs[(rt->proc_cycle++) % 3U]) : p->pitch[ps].note;
         uint8_t note = base_n;
 
         if (g->submode == 1U) {
@@ -1129,14 +1238,13 @@ static SZ_FN void eval_engine_internal(uint8_t track, const seq_pattern_t *p, se
             else note = seq_quantize_note((uint8_t)clamp_i((int)base_n + oct_shift, 24, 108), seq.global_root, seq.global_scale);
             out->chord_inv = p->pitch[ps].chord_inv;
         }
-        uint8_t acc = (p->trig[trig_step].flags & SEQ_TRIG_ACCENT) ? 1U : 0U;
+        uint8_t acc = (!auto_pulse && (p->trig[trig_step].flags & SEQ_TRIG_ACCENT)) ? 1U : 0U;
         int v = (int)(p->vel[vs] ? p->vel[vs] : 96U) + (acc ? 14 : 0);
-        out->fire = 1U; out->note = note;
+        out->note = note;
         out->vel = (uint8_t)clamp_i(v, 1, 127);
-        out->gate_ticks = p->trig[trig_step].gate ? p->trig[trig_step].gate : gate;
+        out->gate_ticks = (auto_pulse && g->submode == 1U) ? 36U : (p->trig[trig_step].gate ? p->trig[trig_step].gate : gate);
         out->accent = acc;
-        rt->last_fired = 1U; rt->last_gen_note = note;
-        return;
+        goto emit;
     }
 
     /* ---------- ENGINE 5: RELATIONAL COUNTERPOINT & ARVO PART TINTINNABULI ---------- */
@@ -1384,7 +1492,7 @@ SZ_NI void seq_gen_eval_vis(uint8_t track, uint8_t steps, uint8_t out_vis[SEQ_MA
     uint8_t plen = lane_len(p, SEQ_LANE_PITCH);
     uint8_t act_cnt = pat_count_active(p, tlen);
 
-    if (g->engine == SEQ_GEN_OFF || g->engine == SEQ_GEN_TONNETZ) {
+    if (g->engine == SEQ_GEN_OFF || (g->engine == SEQ_GEN_TONNETZ && act_cnt > 0U)) {
         for (uint8_t s = 0; s < steps; ++s)
             if (p->trig[s % tlen].flags & SEQ_TRIG_ACTIVE) out_vis[s] |= SEQ_VIS_PLAY_TRIG;
     } else if (g->engine == SEQ_GEN_PROCESS && g->submode >= 1U) {

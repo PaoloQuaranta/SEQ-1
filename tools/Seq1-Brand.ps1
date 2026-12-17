@@ -8,7 +8,7 @@ function Apply-Seq1Branding {
         [string]$Web,
         [hashtable]$Replacements,
         [switch]$IsPackage,
-        [string]$Version = 'v0.3.0'
+        [string]$Version = 'v0.3.1'
     )
 
     # 1) Localized Windows OTA loader port + reconnect fix
@@ -72,7 +72,7 @@ function Apply-Seq1Branding {
 <aside class="preset-home seq1-sidebar" aria-label="SEQ-1 Navigation & Quick Reference">
 <div class="preset-home-head">
   <small>M-VAVE FM-1 FIRMWARE</small>
-  <strong>SEQ-1 v0.3.0</strong>
+  <strong>SEQ-1 v0.3.1</strong>
   <span>16 Tracks · 7 Engines · 14 MIDI FX</span>
 </div>
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:14px">
@@ -91,11 +91,12 @@ function Apply-Seq1Branding {
 </div>
 <div style="font-size:11px;line-height:1.65;color:#9bb3bc;border-top:1px solid #303e45;padding-top:12px">
   <div style="color:#d4f3e5;font-weight:600;margin-bottom:4px">Fixed Hardware Controls</div>
-  <div><code style="color:#a9efd7">ALGO</code> — Track 1–16 (<code>SEL+</code> Pat)</div>
+  <div><code style="color:#a9efd7">ALGO</code> — Track 1–16 (<code>GLO+</code> Pat)</div>
   <div><code style="color:#a9efd7">SELECT</code> — Page Item / Lane / Engine</div>
-  <div><code style="color:#a9efd7">PRESETS</code> — Fine Control (<code>SEL+</code> Scene)</div>
-  <div><code style="color:#a9efd7">MASTER</code> — 40–220 BPM (<code>SEL+</code> Vol)</div>
-  <div><code style="color:#a9efd7">OCT±</code> — Pages / OK-Cancel / Panic</div>
+  <div><code style="color:#a9efd7">PRESETS</code> — Fine Control (<code>GLO+</code> Scene)</div>
+  <div><code style="color:#a9efd7">MASTER</code> — 40–220 BPM (<code>GLO+</code> Vol)</div>
+  <div><code style="color:#a9efd7">GLO</code> — Shift (Keys: Trk / Tap)</div>
+  <div><code style="color:#a9efd7">OCT±</code> — Octave / Pages / Panic</div>
 </div>
 <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid #303e45;font-size:11px">
   <a href="https://webarmonium.net" target="_blank" rel="noopener">webarmonium.net</a>
@@ -181,109 +182,147 @@ function Apply-Seq1Branding {
     $Web = $Web.Replace('</section>' + "`n" + '<section id="tab-manual"', '</div></section>' + "`n" + '<section id="tab-manual"')
     $Web = $Web.Replace('</section>' + "`r`n" + '<section id="tab-manual"', '</div></section>' + "`r`n" + '<section id="tab-manual"')
 
-    # 8) Replace legacy DX7/808 Manual with SEQ-1 v0.3.0 Official Manual (keep legacy nodes hidden)
+    # 8) Replace legacy DX7/808 Manual with comprehensive SEQ-1 v0.3.1 Official Manual (keep legacy nodes hidden)
     $seq1Manual = @'
 <section id="tab-manual" role="tabpanel" aria-labelledby="mode-manual" tabindex="0" hidden>
 <div class="manual-heading">
   <div>
-    <h2>SEQ-1 v0.3.0 Manual</h2>
-    <p>16-Track Compositional &amp; Performative MIDI Sequencer for the M-VAVE FM-1 · by Paolo Quaranta (<a href="https://webarmonium.net" target="_blank" rel="noopener">webarmonium.net</a>)</p>
+    <h2>SEQ-1 v0.3.1 User Manual</h2>
+    <p>16-Track Polymetric, Compositional &amp; Performative Hardware MIDI Sequencer for the M-VAVE FM-1 · by Paolo Quaranta (<a href="https://webarmonium.net" target="_blank" rel="noopener">webarmonium.net</a>)</p>
   </div>
 </div>
 <div class="manual-layout">
   <aside class="manual-index">
     <ol style="margin:0">
-      <li><a href="#seq1-m-start">1. Quick Start &amp; Architecture</a></li>
-      <li><a href="#seq1-m-ctrl">2. Hardware Controls &amp; Triad</a></li>
-      <li><a href="#seq1-m-seq">3. SEQ Note Lane &amp; Step Rec</a></li>
-      <li><a href="#seq1-m-cond">4. Global Conductor Hub (SEL)</a></li>
-      <li><a href="#seq1-m-gen">5. 7 Pattern-First Generators</a></li>
-      <li><a href="#seq1-m-fx">6. 14 MIDI FX &amp; Punch FX</a></li>
-      <li><a href="#seq1-m-mod">7. Cross-Track Mod Matrix &amp; LFOs</a></li>
-      <li><a href="#seq1-m-tbl">8. M8 Tables &amp; 16 Flash Banks</a></li>
-      <li><a href="#seq1-m-flash">9. Flashing, BLE-MIDI &amp; Recovery</a></li>
+      <li><a href="#seq1-m-start">1. Quick Start &amp; Visual Language</a></li>
+      <li><a href="#seq1-m-ctrl">2. Hardware Controls, GLO Shift &amp; Shortcuts</a></li>
+      <li><a href="#seq1-m-home">3. HOME Matrix, Scenes &amp; Song Arranger</a></li>
+      <li><a href="#seq1-m-seq">4. SEQ Editor, P-Locks, Step Rec &amp; Polymetry</a></li>
+      <li><a href="#seq1-m-cond">5. Global Conductor Hub (SEL)</a></li>
+      <li><a href="#seq1-m-gen">6. 7 Pattern-First Generative Engines &amp; Bake</a></li>
+      <li><a href="#seq1-m-fx">7. 14 Musical MIDI FX &amp; Live Punch FX</a></li>
+      <li><a href="#seq1-m-mod">8. 4 Track LFOs &amp; Cross-Track Mod Matrix</a></li>
+      <li><a href="#seq1-m-tbl">9. M8 Micro-Tables, Aux &amp; 16 Flash Banks</a></li>
+      <li><a href="#seq1-m-flash">10. Flashing, BLE-MIDI, Backup &amp; Recovery</a></li>
     </ol>
   </aside>
   <div class="manual-body">
     <article id="seq1-m-start" class="manual-chapter">
-      <h3>1. Quick Start &amp; Architecture</h3>
-      <p><strong>SEQ-1</strong> replaces the FM-1 internal synth engines with a dedicated 16-track hardware MIDI sequencer (USB-MIDI, BLE-MIDI, TRS DIN MIDI, plus a zero-footprint audition tone / metronome / analog clock sync).</p>
+      <h3>1. Quick Start &amp; Visual Language</h3>
+      <p><strong>SEQ-1</strong> replaces the FM-1 internal synth engines with a dedicated 16-track hardware MIDI sequencer over <strong>USB-MIDI</strong>, <strong>BLE-MIDI</strong>, and <strong>TRS DIN MIDI</strong> (keeping a lightweight internal audition tone, metronome, and optional analog clock/trigger sync on the stereo jack).</p>
       <ul>
-        <li><strong>16 Tracks × 4 Patterns (A–D) × 64 Steps</strong> mapped across MIDI Channels 1–16. The active Track and Pattern badge (<code>A</code>–<code>D</code>) are always shown in the top bar and per track on <code>HOME</code>.</li>
-        <li><strong>7 Independent Polymetric Lanes per Track:</strong> <code>Trig</code>, <code>Pitch</code> (unified into the <code>Note</code> editor tab on <code>SEQ 1/2</code>), <code>Velocity</code>, <code>Octave</code>, <code>Mod A</code>, <code>Mod B</code>, and <code>Aux</code> — each with its own independent length (<code>1..64</code>), clock divider/multiplier (<code>1/2..1/64</code>, triplets, dotted), direction, and phase on <code>SEQ 2/2</code>.</li>
-        <li><strong>Clean Init Boot &amp; B1 Demo Bank:</strong> On virgin Flash, SEQ-1 boots into a clean silent <strong>Init</strong> state and pre-seeds the 16-track showcase <strong>Demo</strong> into user-overwritable Flash Bank <strong>B1</strong>. To load the Demo, press <kbd>SAVE</kbd>, set <kbd>K1 (Bank)</kbd> to <code>B1</code>, set <kbd>K2 (Action)</kbd> to <strong>Load</strong>, and press <kbd>OCT+</kbd> twice.</li>
+        <li><strong>Project Hierarchy:</strong> <strong>16 Tracks</strong> (MIDI Channels 1–16) × <strong>4 Patterns (A–D)</strong> × <strong>64 Steps</strong> per lane, arranged via <strong>16 Performance Scenes</strong> and a <strong>64-Row Song Arranger</strong>. The active Track pill and Pattern badge (<code>A</code>–<code>D</code>) are always shown in the top bar.</li>
+        <li><strong>Clean Init Boot &amp; Pre-Seeded <code>B1 Demo</code>:</strong> On virgin Flash, SEQ-1 boots into a clean silent <strong>Init</strong> workspace so you can start composing immediately, while the full 16-track showcase <strong>Demo</strong> is pre-saved in user-overwritable Bank <strong>B1</strong>. To load the Demo: press <kbd>SAVE</kbd>, tap <strong>White Key 1</strong> (<code>B1</code>) and <strong>Black Key 2</strong> (<code>Load</code>), then press <kbd>OCT+</kbd> twice.</li>
+        <li><strong>Unified Step Visual Language (<code>HOME</code> · <code>SEQ</code> · <code>ARP</code>):</strong>
+          <ul>
+            <li><strong>Solid filled block (Track color / Amber):</strong> Real baked/manual step currently playing.</li>
+            <li><strong>Dimmed solid block (low alpha):</strong> Real baked/manual step temporarily muted/excluded by a live generator or Euclidean FX Mask.</li>
+            <li><strong>Hollow Lilac outline (with dashed stem in <code>SEQ</code>):</strong> Non-destructive step generated live by an active engine (turns solid once you <strong>Bake</strong> it into the pattern).</li>
+            <li><strong>Amber outline / <code>P-LOCK</code> badge:</strong> Step currently held for Elektron-style parameter locking.</li>
+            <li><strong>Red highlight + <code>Source Empty</code> toast:</strong> Shown automatically in <code>Counter</code>, <code>Hocket</code>, <code>Breed</code>, and <code>Mod Matrix</code> whenever a linked source track or pattern has no notes or active engine.</li>
+          </ul>
+        </li>
       </ul>
     </article>
+
     <article id="seq1-m-ctrl" class="manual-chapter">
-      <h3>2. Hardware Controls &amp; Left Encoder Triad</h3>
+      <h3>2. Hardware Controls, GLO Shift &amp; Shortcuts</h3>
+      <p>Pressing an already-active mode button cycles its subpages (e.g., <kbd>SEQ</kbd> → <em>Step Editor</em> / <em>Lane Config</em>; <kbd>ARP</kbd> → <em>Generate</em> / <em>Pat Lab</em>). On all sound and generator pages, the 27 keys act as a <strong>live musical audition keyboard</strong> and <kbd>OCT-</kbd>/<kbd>OCT+</kbd> shift its octave freely.</p>
       <div class="manual-table"><table>
-        <tr><th>Control</th><th>Function</th></tr>
-        <tr><td><kbd>ALGO</kbd></td><td><strong>Always</strong> selects active Track (<code>T1–T16</code>). Hold <kbd>SEL</kbd> + <kbd>ALGO</kbd> to switch the current track's Pattern (<code>A–D</code>) from any page.</td></tr>
-        <tr><td><kbd>SELECT</kbd></td><td>Primary page selector: Pattern <code>A–D</code> on <code>HOME</code>, Song Row, <code>SEQ</code> Lane, <code>ARP</code> Engine/Tool, <code>FX</code> Slot <code>1–3</code>, <code>ENV</code> Table <code>1–16</code>, <code>LFO 1–4</code> / Mod Cord <code>1–8</code>, Conductor item, <code>GLO</code> section, or <code>SAVE</code> Bank <code>1–16</code>.</td></tr>
-        <tr><td><kbd>PRESETS</kbd></td><td><strong>Contextual fine selector:</strong> Step Cursor (<code>SEQ 1/2</code>), Lane Length (<code>SEQ 2/2</code>), Engine fine control / Scrub / Rule slot (<code>ARP 1/2</code>), Bake Length (<code>ARP 2/2</code>), FX Type (<code>FX 1/2</code>), Live Transpose (<code>FX 2/2</code>), Table Row (<code>ENV</code>), LFO Dest / Dst Track (<code>LFO</code>), Root Note (<code>EDIT</code>), Scene (<code>HOME</code>), or Action (<code>SAVE</code>). Hold <kbd>SEL</kbd> + <kbd>PRESETS</kbd> to switch <strong>Global Scene (1–16)</strong> from anywhere.</td></tr>
-        <tr><td><kbd>MASTER</kbd></td><td><strong>Master Clock Tempo (40–220 BPM, 1 BPM step)</strong> with anti-jitter pickup. Hold <kbd>SEL</kbd> + <kbd>MASTER</kbd> for <strong>Audition Volume (0–100%)</strong>.</td></tr>
-        <tr><td><kbd>OCT-</kbd> + <kbd>OCT+</kbd></td><td>Press both simultaneously on any page for <strong>Universal MIDI Panic</strong> (All Notes Off + clear stuck notes).</td></tr>
-        <tr><td><kbd>OCT+</kbd> / <kbd>OCT-</kbd></td><td>Confirm / Cancel in dialogs; Step Page (<code>1-16..49-64</code>) in <code>SEQ</code> (or Keyboard Octave during <code>STEP REC</code>); Track Bank (<code>1-8 / 9-16</code>) in <code>HOME</code>.</td></tr>
-        <tr><td><kbd>SEL</kbd> + White Key</td><td>Instant jump to <strong>Track 1–16</strong> from any page.</td></tr>
-        <tr><td>Page Buttons</td><td>Press an active page button again to cycle its subpages. White &amp; black keys on parameter pages act as a <strong>live musical audition keyboard</strong>.</td></tr>
+        <tr><th>Control</th><th>Primary Function</th><th>With <kbd>GLO</kbd> (Shift) Held</th></tr>
+        <tr><td><kbd>ALGO</kbd></td><td><strong>Always</strong> selects active Track (<code>T1–T16</code>).</td><td>Switches active track's <strong>Pattern (<code>A–D</code>)</strong> from any page.</td></tr>
+        <tr><td><kbd>SELECT</kbd></td><td>Primary selector inside the page (Lane, Engine, FX Slot, Table, LFO/Cord, Song Row, GLO Row, SAVE Bank).</td><td>—</td></tr>
+        <tr><td><kbd>PRESETS</kbd></td><td><strong>Contextual fine control:</strong> Step Cursor (<code>SEQ 1/2</code>), Lane Len (<code>SEQ 2/2</code>), Pitch Mode <code>Fix/Scl/Tri</code> (<code>Euclid</code>/<code>Interf.</code>), Scrub (<code>Bells</code>/<code>Process</code>), Rule Slot (<code>Grammar</code>), Follow (<code>Counter</code>), FX Type (<code>FX</code>), Row (<code>ENV</code>), Dest/DstTrk (<code>LFO</code>), Root (<code>EDIT</code>), Scene (<code>HOME</code>), Action (<code>SAVE</code>).</td><td>Switches <strong>Global Scene (<code>1–16</code>)</strong> from any page.</td></tr>
+        <tr><td><kbd>MASTER</kbd></td><td><strong>Master Tempo (40–220 BPM, 1 BPM step)</strong> with anti-jitter pickup.</td><td><strong>Audition Volume (0–100%)</strong> without jumping BPM on release.</td></tr>
+        <tr><td><kbd>GLO</kbd> *(tap)*</td><td>Opens <strong>System, Clock, MIDI &amp; BLE Radio</strong> (fires on release if no combo was used).</td><td>Hold on <code>SEQ → Note</code> to open <strong><code>GLO: Trig</code></strong> layer (<code>Gate / Prob. / Ratchet / Micro</code>).</td></tr>
+        <tr><td><kbd>SEL</kbd> *(tap)*</td><td>Immediately opens &amp; cycles the 3-page <strong>Global Conductor Hub</strong> (Tonnetz / Energy / Groove).</td><td>—</td></tr>
+        <tr><td><kbd>OCT-</kbd> + <kbd>OCT+</kbd></td><td colspan="2">Press both simultaneously on any page for <strong>Universal MIDI Panic</strong> (All Notes Off + clear stuck notes). Inside confirmation popups, <kbd>OCT+</kbd> = <strong>OK</strong> and <kbd>OCT-</kbd> = <strong>Cancel</strong>.</td></tr>
+        <tr><td><kbd>OCT-</kbd> / <kbd>OCT+</kbd></td><td><strong>Keyboard Octave (<code>-2..+2</code>)</strong> on every page with live musical keyboard (<code>EDIT</code>, <code>STEP REC</code>, <code>ARP</code>, <code>FX 1/2</code>, <code>ENV</code>, <code>LFO 1/2</code>, <code>SEL 2/3</code>, <code>GLO</code>). On non-keyboard pages: Track Bank (<code>HOME</code>), Step Page <code>1-16..49-64</code> (<code>SEQ</code>), Run Action (<code>SAVE</code>).</td><td>Contextual page actions: <strong>Bake / Run Tool</strong> (<code>ARP</code>), <strong>Engine Off</strong> (<code>ARP</code>), <strong>Clear Step / Toggle Tie</strong> (<code>SEQ</code>), <strong>Clear FX / FX Active</strong> (<code>FX</code>), <strong>Retrig / Clear Row</strong> (<code>ENV</code>), <strong>LFO Sync / Off</strong> (<code>LFO</code>), <strong>Save Settings / BLE Run</strong> (<code>GLO</code>).</td></tr>
+        <tr><td><kbd>GLO</kbd> + Keys</td><td colspan="2"><strong>White Keys 1–16:</strong> Instant jump to <strong>Track 1–16</strong> from anywhere. <strong>Any Black Key:</strong> <strong>Tap Tempo</strong>.</td></tr>
+        <tr><td><kbd>GLO</kbd> + Buttons</td><td colspan="2"><kbd>HOME</kbd> Mute Track · <kbd>PLAY</kbd> Resync All Lanes · <kbd>SEQ</kbd> Clear Lane · <kbd>ARP</kbd> Quick Bake · <kbd>FX</kbd> FX Bypass · <kbd>ENV</kbd> Reset Accumulators · <kbd>LFO</kbd> Reset LFOs.</td></tr>
       </table></div>
     </article>
+
+    <article id="seq1-m-home" class="manual-chapter">
+      <h3>3. HOME Matrix, Scenes &amp; Song Arranger</h3>
+      <ul>
+        <li><strong><code>HOME 1/2</code> — 16-Track Matrix:</strong> Displays 8 tracks at a time (press <kbd>OCT+</kbd> or <kbd>OCT-</kbd> to flip between <code>Mat 1-8</code> and <code>Mat 9-16</code>). Each row shows track number, active Pattern letter (<code>A–D</code>), live step ribbon (solid = baked, dimmed = excluded, hollow lilac = live generated), and pitch register marker.</li>
+        <li><strong>Performance Keys on <code>HOME 1/2</code>:</strong> <strong>White Keys 1–16</strong> recall Scenes 1–16 (hold <kbd>SAVE</kbd> + White Key to store the current mute/pattern snapshot into that Scene). <strong>Black Keys 1–8</strong> toggle Mute for the 8 visible tracks; <strong>Black Key 9</strong> = Solo, <strong>Black Key 10</strong> = momentary <code>FILL</code>, <strong>Black Key 11</strong> = Resync All Lanes.</li>
+        <li><strong><code>HOME 2/2</code> — 64-Row Song Arranger:</strong> Chain Scenes into a full arrangement. Use <kbd>SELECT</kbd> to pick the row, <kbd>PRESETS</kbd> (or White Keys 1–16) to assign a Scene, <kbd>K1–K4</kbd> for Tonnetz chord recall, Bar count (<code>1..16</code>), Transpose (<code>-12..+12</code>), and Song Mode (<code>Off / Loop / Once</code>). Press <kbd>OCT+</kbd> to add a row or start/stop Song Loop, <kbd>OCT-</kbd> to mark a row as <code>-- End --</code>.</li>
+      </ul>
+    </article>
+
     <article id="seq1-m-seq" class="manual-chapter">
-      <h3>3. SEQ Unified Note Lane &amp; Step Recording</h3>
+      <h3>4. SEQ Editor, P-Locks, Step Rec &amp; Polymetry</h3>
+      <p>Every track has <strong>7 independent polymetric lanes</strong> (<code>Trig</code>, <code>Pitch</code>, <code>Velocity</code>, <code>Octave</code>, <code>Mod A</code>, <code>Mod B</code>, <code>Aux</code>). In <code>SEQ 1/2</code>, <code>Trig</code> and <code>Pitch</code> are unified into one spacious <strong><code>Note</code></strong> tab (6 tabs total: <code>Note | Vel | Oct | ModA | ModB | Aux</code>).</p>
       <ul>
-        <li><strong>Unified <code>Note</code> Tab (<code>SEQ 1/2</code>):</strong> Merges <code>Trig</code> and <code>Pitch</code> into 6 spacious tabs (<code>Note | Vel | Oct | ModA | ModB | Aux</code>). Use <kbd>SELECT</kbd> to pick the lane and <kbd>PRESETS</kbd> to move the step cursor.</li>
-        <li><strong>Quick Note Entry with <code>K1</code>:</strong> Turning <kbd>K1 (Note)</kbd> on an inactive step automatically activates the step and sets its pitch (with live audition while stopped). Use <kbd>K2 (Chord)</kbd>, <kbd>K3 (Inv)</kbd>, and <kbd>K4 (Trig)</kbd> to shape voicings or toggle/accent/tie steps.</li>
-        <li><strong><code>SEL: Trig</code> Hold Layer:</strong> On <code>SEQ → Note</code>, the <kbd>SEL</kbd> LED lights up. <strong>Hold <kbd>SEL</kbd></strong> to temporarily swap the 4 bottom tiles to <code>Gate | Prob. | Ratchet | Micro</code> (releasing <kbd>SEL</kbd> returns to <code>Note</code> without jumping to the Conductor Hub).</li>
-        <li><strong>Chromatic <code>STEP REC</code>:</strong> Press <kbd>REC</kbd> while playback is <strong>stopped</strong> in <code>SEQ</code> to enable <code>STEP REC</code> (coral header badge). Play any of the 27 keyboard keys to write its chromatic pitch, activate the step, and advance the cursor; use <kbd>OCT-</kbd>/<kbd>OCT+</kbd> to shift keyboard octave. Pressing <kbd>REC</kbd> while playing records live.</li>
-        <li><strong>Active-Step Orientation:</strong> All parameter lanes (<code>Vel</code>, <code>Oct</code>, <code>ModA</code>, <code>ModB</code>, <code>Aux</code>) display top cap markers on active steps and dim silent rests so you never lose your rhythmic grid.</li>
+        <li><strong>Step Navigation &amp; Quick Toggle:</strong> Tap <strong>White Keys 1–16</strong> to toggle steps on/off on <code>Note</code> (or select cursor on other lanes). Press <kbd>OCT-</kbd>/<kbd>OCT+</kbd> to switch step pages (<code>1-16</code> .. <code>49-64</code>). <strong>Black Keys 1–6</strong> jump straight to the 6 lane tabs; <strong>Black Keys 8–11</strong> toggle <code>Accent</code>, <code>Tie</code>, <code>Ratchet 1..4x</code>, and momentary <code>FILL</code>.</li>
+        <li><strong>Elektron-Style Hold-Step <code>P-LOCK</code>:</strong> <strong>Hold any White Key (step 1–16)</strong> — the column highlights in amber and the header reads <code>P-LOCK</code>. While holding, turn <kbd>K1–K4</kbd>, switch lanes with <kbd>SELECT</kbd> or Black Keys 1–6, hold <kbd>GLO</kbd> for <code>Gate/Prob./Ratchet/Micro</code>, or tap Black Keys 8–10 (<code>Accent/Tie/Ratchet</code>). If the step was empty, an amber preview tracks your pitch and <strong>releasing the step creates the active note</strong> with all modified parameters; if it was already active, it saves your changes without deleting the step.</li>
+        <li><strong>Fast Knob Entry &amp; <code>GLO: Trig</code> Layer:</strong> Turning <kbd>K1 (Note)</kbd> without holding a step automatically activates that step and previews its note. On <code>SEQ → Note</code>, the <kbd>GLO</kbd> LED lights up: <strong>hold <kbd>GLO</kbd></strong> to flip the 4 bottom tiles to <code>Gate | Prob. | Ratchet | Micro</code> (releasing <kbd>GLO</kbd> returns to <code>Note</code>).</li>
+        <li><strong>Chromatic <code>STEP REC</code> &amp; Live Rec:</strong> Press <kbd>REC</kbd> while playback is <strong>stopped</strong> in <code>SEQ</code> to enter <code>STEP REC</code> (coral header badge). Play any of the 27 keys to write its chromatic pitch, activate the step, and advance the cursor; use <kbd>OCT-</kbd>/<kbd>OCT+</kbd> to shift keyboard octave. Pressing <kbd>REC</kbd> while playing records live onto the running step.</li>
+        <li><strong><code>SEQ 2/2</code> — Independent Polymetric Lane Config:</strong> Press <kbd>SEQ</kbd> again to set independent <strong>Length (<code>1..64</code>)</strong>, <strong>Clock Div (<code>1/2..1/64</code>, triplets, dotted)</strong>, <strong>Direction (<code>Fwd / Rev / Ping / Rand</code>)</strong>, and <strong>Phase</strong> for all 7 lanes (<code>Trig</code> and <code>Pitch</code> remain separate here!). When <code>Trig</code> and <code>Pitch</code> have different lengths, divisions, directions, or phases, <strong><code>SEQ 1/2</code> updates displayed note pitches in real time during playback</strong> to show the live polymetric shift.</li>
       </ul>
     </article>
+
     <article id="seq1-m-cond" class="manual-chapter">
-      <h3>4. Global Conductor Hub (Tap SEL)</h3>
+      <h3>5. Global Conductor Hub (Tap SEL)</h3>
+      <p>Tapping <kbd>SEL</kbd> immediately opens and cycles three global performance conductors that steer all tracks together:</p>
       <ul>
-        <li><strong>SEL 1/3 — Tonnetz Conductor:</strong> Neo-Riemannian triad lattice. Keys <code>1:P 2:L 3:R 4:S 5:NegHarm 6:Bartok 7:Home</code> transform chords live across a 16-step progression (<kbd>PRESETS</kbd> sets progression length).</li>
-        <li><strong>SEL 2/3 — Energy / Tension:</strong> Manual or automated curves (<code>Build / Wave / Climax / Drift</code> over <code>4/8/16/32</code> bars) modulating velocity, probability, and optional global Macro CC.</li>
-        <li><strong>SEL 3/3 — Groove &amp; Master Reset:</strong> 8 micro-timing groove templates (<code>Straight, MPC58, MPC66, Dilla, Triplet, Bossa, Rubato, Push</code>), polymetric Master Reset Bar (<code>Free / 4 / 8 / 16 / 32</code>), and global <code>FILL</code>.</li>
+        <li><strong><code>SEL 1/3</code> — Neo-Riemannian Tonnetz Conductor:</strong> Interactive harmonic triad lattice. Tap <strong>White Keys 1–7</strong> for live harmonic transforms: <code>1:P</code> (Parallel), <code>2:L</code> (Leading-Tone), <code>3:R</code> (Relative), <code>4:S</code> (Slide), <code>5:NegHarm</code> (Negative Harmony), <code>6:Bartok</code> (Axis), <code>7:Home</code>. Tap <strong>Black Keys 1–8</strong> to select progression slots (up to 16 chords via <kbd>PRESETS</kbd> or <kbd>K4</kbd>), and press <kbd>OCT+</kbd> to store a chord into the current slot.</li>
+        <li><strong><code>SEL 2/3</code> — Energy / Tension Conductor:</strong> Manual level or automated intensity curves (<code>Build / Wave / Climax / Drift</code> over <code>4/8/16/32</code> bars) dynamically scaling note velocity, trigger probability, and an optional global Macro CC (<code>Cutoff / ModWhl / Reson. / Reverb</code>).</li>
+        <li><strong><code>SEL 3/3</code> — Groove &amp; Master Polymetric Reset:</strong> Choose from 8 micro-timing groove templates (<code>Straight, MPC58, MPC66, Dilla, Triplet, Bossa, Rubato, Push</code>), dial groove depth, set a global polymetric <strong>Master Reset Bar</strong> (<code>Free / 4 / 8 / 16 / 32</code> bars so polyrhythmic lanes snap back cleanly), or latch global <code>FILL</code>.</li>
       </ul>
     </article>
+
     <article id="seq1-m-gen" class="manual-chapter">
-      <h3>5. 7 Pattern-First Generative Engines (ARP 1/2 &amp; Pat Lab)</h3>
-      <p>Every engine runs <strong>non-destructively on top of your existing pattern</strong> (using your pattern pitches/rhythms as its starting point and dimming excluded steps visually) and can be frozen into editable step lanes via <strong>BAKE</strong> on <code>ARP 2/2</code>:</p>
+      <h3>6. 7 Pattern-First Generative Engines (ARP 1/2) &amp; Pat Lab (ARP 2/2)</h3>
+      <p>All 7 engines work <strong>non-destructively</strong> both <em>standalone</em> on a blank pattern (with natural musical phrasing rather than flat 16th-note walls) and <em>on top of an existing pattern</em>. Hollow lilac indicators mark generated steps; press <kbd>ARP</kbd> again to open <strong>Pat Lab (<code>ARP 2/2</code>)</strong> and preview/<strong>BAKE</strong> (<kbd>GLO</kbd>+<kbd>OCT+</kbd> or <kbd>GLO</kbd>+<kbd>ARP</kbd>) any generated phrase into editable step lanes, or apply <code>Rot+ / Rot- / Reverse / Invert / Humanize</code>.</p>
       <ul>
-        <li><strong>Euclid (Non-Destructive Euclidean Rhythm):</strong> Keeps your pattern's pitches and parameters while reshaping triggers into a Euclidean pulse (<code>Hits / Steps / Rotate / Accent</code>; <kbd>PRESETS</kbd> rotates).</li>
-        <li><strong>Bells (Change Ringing):</strong> Plain Hunt, Plain Bob, Grandsire, Rev Hunt with centered braid graph, pattern-first fill (<code>Pat / 25% / 50% / 75% / Full</code>), keyboard cell capture, and bidirectional <kbd>PRESETS</kbd> scrub.</li>
-        <li><strong>Grammar (Editable Motivic L-System):</strong> Compose custom 2–8 transformation sequences (<kbd>PRESETS</kbd> selects rule slot <code>1..8</code>, full transformation name shown in header) over a <code>2..16 / All</code> step cell with real semitone shifts.</li>
-        <li><strong>Interf. (Schillinger &amp; Hocket):</strong> Multi-period rhythmic interference (<code>Wave A : B : C</code> all graphed live), Christoffel words, and cross-track Hocket interlocking (<kbd>PRESETS</kbd> adjusts phase/hocket shift).</li>
-        <li><strong>Tonnetz:</strong> Harmonic Gravity, Triads, and Negative Axis tracking the global Tonnetz Conductor (<kbd>PRESETS</kbd> steps through chords).</li>
-        <li><strong>Counter (Counterpoint):</strong> Live Arvo Pärt Tintinnabuli, Contrary Motion, Oblique, and Delayed Canon derived from any track (<kbd>PRESETS</kbd> switches <code>Follow: Src / Pat / Alt</code>).</li>
-        <li><strong>Process:</strong> Genetic <strong>Breed/Morph</strong> with selectable Parent B (<code>Pat A–D</code> + <code>Trk 1–16</code>), plus Steve Reich <strong>Additive Process</strong> &amp; <strong>Phase Shift</strong> (<kbd>PRESETS</kbd> scrubs position).</li>
+        <li><strong>1. <code>Euclid</code> (Non-Destructive Euclidean Rhythm):</strong> Keeps your pattern's pitches/params while reshaping triggers into a Euclidean pulse (<kbd>K1</kbd> Pulses, <kbd>K2</kbd> Steps, <kbd>K3</kbd> Rotate, <kbd>K4</kbd> Octave). Turn <kbd>PRESETS</kbd> to switch empty-pattern pitch mode: <strong><code>Fix</code></strong> (single note, ideal for drums), <strong><code>Scl</code></strong> (melodic scale contour), or <strong><code>Tri</code></strong> (Tonnetz triad arpeggio).</li>
+        <li><strong>2. <code>Bells</code> (Change Ringing Campanology):</strong> <code>Plain Hunt</code>, <code>Plain Bob</code>, <code>Grandsire</code>, <code>Rev Hunt</code> over 4–8 bells with centered Past/NOW/Future braid diagram and live keyboard cell capture. On empty patterns, <code>Fill = Pat</code> uses an authentic campanology <em>handstroke gap</em> (N bells + 1 rest), <code>25/50/75%</code> uses syncopated Euclidean fills, and <code>Full</code> plays continuous 16ths. Turn <kbd>PRESETS</kbd> to scrub rows forward/backward.</li>
+        <li><strong>3. <code>Grammar</code> (Free-Rhythm Editable Motivic L-System):</strong> Compose custom 2–8 step transformation chains (<kbd>PRESETS</kbd> selects slot <code>1..8</code>, <kbd>K1</kbd> Action: <code>Orig / Rev / Inv / Trsp / Half / Orn / Rest</code>, <kbd>K2</kbd> Steps <code>2..8</code>, <kbd>K3</kbd> Cell <code>2..16 / All</code>, <kbd>K4</kbd> Shift <code>-12..+12st</code>). Always free to expand rhythmically even from 0, 1, or 2 seed notes, with <code>Ornament</code> inserting scale-aware neighbor tones into rhythmic rests.</li>
+        <li><strong>4. <code>Interf.</code> (Schillinger Interference, Christoffel &amp; Hocket):</strong> Multi-period rhythmic interference across Waves <code>A</code>, <code>B</code>, and optional <code>C</code> (<code>Union / Coinc. / Rests / Christoffel</code>; <kbd>PRESETS</kbd> selects <code>Fix / Scl / Tri</code>), plus cross-track <strong>Hocket</strong> interlocking derived from any source track (<kbd>PRESETS</kbd> = semitone shift; source turns red with <code>Source Empty</code> warning if blank).</li>
+        <li><strong>5. <code>Tonnetz</code> (Harmonic Gravity &amp; Triads):</strong> Tracks the global Tonnetz Conductor in <code>Gravity</code>, <code>Triad</code>, or <code>NegAxis</code> mode. Transforms existing pattern notes non-destructively, or generates autonomous breathing chords / syncopated triad arpeggios when the pattern is empty (<kbd>PRESETS</kbd> steps through the chord progression).</li>
+        <li><strong>6. <code>Counter</code> (Relational Counterpoint &amp; Tintinnabuli):</strong> Live second voice derived from any source track — <code>Tintinnabuli</code> (Arvo Pärt style), <code>Contrary</code> motion, <code>Oblique</code> pedal, or <code>Canon</code> (1–8 step delay). <kbd>PRESETS</kbd> switches <code>Follow: Src / Pat / Alt</code>. Alerts in red if the source track is empty.</li>
+        <li><strong>7. <code>Process</code> (Genetic Breed &amp; Steve Reich Minimalism):</strong> Live <strong>Genetic Breed</strong> morphing/mutating between the current pattern and any selectable Parent B (turn <kbd>PRESETS</kbd> to choose <code>Pat A–D</code> or <code>Trk 1–16</code>; alerts in red if empty), plus <strong>Reich Additive</strong> and <strong>Reich Phase</strong> shifting.</li>
       </ul>
     </article>
+
     <article id="seq1-m-fx" class="manual-chapter">
-      <h3>6. 14 Musical MIDI FX (FX 1/2) &amp; Punch FX (FX 2/2)</h3>
-      <p>Three serial non-destructive MIDI FX slots per track (<kbd>SELECT</kbd> = slot, <kbd>PRESETS</kbd> = FX type, auditionable live on the keys): <code>Transp.</code>, <code>Harmony</code>, <code>VoiceLd</code>, <code>NegHarm</code>, <code>Echo</code>, <code>Bounce</code>, <code>Ornam.</code>, <code>Strum</code>, <code>Phase</code>, <code>Arp</code>, <code>Chance</code>, <code>Euclid</code>, <code>Fold</code>, and <code>PolyRt</code> (Polyrhythmic Ratchet <code>3:2, 5:4, 7:4, 5:2, 7:8, 3:4</code> with velocity ramp &amp; pitch step).</p>
-      <p><code>FX 2/2</code> provides 8 momentary/latching live <strong>Punch FX</strong> pads (keys 1–8): <code>Rep 1/16</code>, <code>Rep 1/32</code>, <code>Half</code>, <code>Double</code>, <code>Oct +1</code>, <code>Oct -1</code>, <code>Echo+</code>, <code>Drop</code>.</p>
+      <h3>7. 14 Musical MIDI FX (FX 1/2) &amp; Live Punch FX (FX 2/2)</h3>
+      <p>Every track has <strong>3 serial non-destructive MIDI FX slots</strong> (<kbd>SELECT</kbd> picks Slot 1–3, <kbd>PRESETS</kbd> picks the FX type, <kbd>K1–K3</kbd> edit parameters, <kbd>K4</kbd> toggles Bypass — auditionable live on the 27 keys):</p>
+      <ul>
+        <li><strong>Pitch &amp; Harmony:</strong> <code>Transp.</code> (semitone/octave/invert), <code>Harmony</code> (diatonic/chromatic interval + scale lock), <code>VoiceLd</code> (smooth Close / Drop-2 / Open voice-leading), <code>NegHarm</code> (Ernst Levy negative harmony / Bartók axis / tritone mirror), <code>Fold</code> (Cirklon note range clamp/fold).</li>
+        <li><strong>Time &amp; Articulation:</strong> <code>Echo</code> (tempo-synced MIDI delay with pitch drift), <code>Bounce</code> (accelerating/decelerating bouncing-ball echoes), <code>Ornam.</code> (grace note / mordent / trill / slide), <code>Strum</code> (chord spread + humanize), <code>Phase</code> (progressive Reich tick shift per N bars), <code>Arp</code> (Up / Down / Up-Down / Converge / Random, 1–3 oct).</li>
+        <li><strong>Rhythm &amp; Probability:</strong> <code>Chance</code> (probability + velocity humanize + micro-timing jitter), <code>Euclid</code> (live Euclidean rhythmic gate mask — excluded steps dim automatically in <code>SEQ</code>/<code>HOME</code>), <code>PolyRt</code> (Polyrhythmic Ratchet <code>3:2, 5:4, 7:4, 5:2, 7:8, 3:4</code> with velocity ramp &amp; pitch step).</li>
+        <li><strong><code>FX 2/2</code> — 8 Live Punch-In FX:</strong> Momentary or latching (<kbd>K1</kbd>) performance pads on White Keys 1–8: <code>Rep 1/16</code>, <code>Rep 1/32</code>, <code>Half</code>, <code>Double</code>, <code>Oct +1</code>, <code>Oct -1</code>, <code>Echo+</code>, <code>Drop</code> (<kbd>PRESETS</kbd> = Live Transpose, <kbd>OCT-</kbd> clears all latches).</li>
+      </ul>
     </article>
+
     <article id="seq1-m-mod" class="manual-chapter">
-      <h3>7. Cross-Track Mod Matrix (LFO 2/2) &amp; 4 Track LFOs (LFO 1/2)</h3>
+      <h3>8. 4 Track LFOs (LFO 1/2) &amp; Cross-Track Mod Matrix (LFO 2/2)</h3>
       <ul>
-        <li><strong>4 Track LFOs:</strong> 10 waveforms, 10 synced rates, 16 destinations including MIDI CCs, Aftertouch, Meta-Sequencing (Gate/Prob/Pitch/Vel/Micro), and full LFO-to-LFO cross-modulation.</li>
-        <li><strong>8 Cross-Track Patch Cords:</strong> Route <code>Pitch / Vel / Trig / LFO1 / Phase</code> from any track to another track's <code>Transp</code>, <code>Vel/Dk</code> (<strong>MIDI Sidechain Ducking</strong>), <code>Gate</code>, <code>Prob</code>, <code>LFO Rate/Depth</code>, or <strong>Causal <code>StepClk</code></strong>. Hold any white key (Src) + tap another white key (Dst) to patch in 2 touches.</li>
+        <li><strong><code>LFO 1/2</code> — 4 Cross-Modulating Track LFOs:</strong> Each track has 4 LFOs (<kbd>SELECT</kbd> = LFO 1–4, <kbd>PRESETS</kbd> = Target) with 10 waveforms, 10 synced rates, and 16 destinations: MIDI CCs, Aftertouch, Meta-Sequencing (<code>Gate / Prob / Pitch / Vel / Micro</code>), and <strong>FM/AM cross-modulation</strong> of the other LFOs' rate and depth.</li>
+        <li><strong><code>LFO 2/2</code> — 8 Cross-Track Patch Cords:</strong> Route <code>Pitch / Vel / Trig / LFO1 / Phase</code> from any source track to another track's <code>Transp</code>, <code>Vel/Dk</code> (<strong>MIDI Sidechain Ducking</strong> with negative amount!), <code>Gate</code>, <code>Prob</code>, <code>LFO Rate/Depth</code>, or <strong>Causal <code>StepClk</code></strong> (destination track only advances when the source track fires!). <strong>2-Touch Keyboard Patchbay:</strong> hold any White Key (Source Track 1–16) and tap another White Key (Dest Track 1–16) to patch instantly. Empty sources highlight in red.</li>
       </ul>
     </article>
+
     <article id="seq1-m-tbl" class="manual-chapter">
-      <h3>8. M8 Micro-Tables (ENV) &amp; 16 RLE Flash Banks (SAVE)</h3>
+      <h3>9. M8 Micro-Tables (ENV), Aux Lane &amp; 16 Flash Banks (SAVE)</h3>
       <ul>
-        <li><strong>16 Micro-Tables:</strong> Dirtywave M8-style 8-row tick-rate tables (Pitch, Velocity, CC, Retrig/Loop/Kill), triggered from the <code>Aux</code> lane (alongside Cirklon Accumulators, Jumps, and Elektron Conditional Trigs <code>Fill / !Fill / 1st / !1st / Pre</code>).</li>
-        <li><strong>16 RLE Flash Banks (<code>SAVE</code>):</strong> Streamlined 6-action bank manager (<code>Save / Load / Init / ClrTrk / ClrLn / Erase</code> — <kbd>K1</kbd>/<kbd>SELECT</kbd> = Bank, <kbd>K2</kbd>/<kbd>PRESETS</kbd> = Action, confirm with <kbd>OCT+</kbd>). Column-transposed PackBits RLE + CRC32 storage across 512 KiB User Flash. Back up, restore, transfer (<code>→ Sim</code> / <code>→ FM-1</code>), or <strong>Reset Sim Flash</strong> in the <strong>Projects &amp; Patterns</strong> tab.</li>
+        <li><strong>16 M8-Style Micro-Tables (<code>ENV</code>):</strong> 8-row tick-rate modulation tables (Pitch offset, Velocity offset, CC value, and <code>NOP / Retrig / Loop / Kill</code> commands; <kbd>SELECT</kbd> = Table 1–16, <kbd>PRESETS</kbd> = Row 1–8). Audition any table live on the 27 keys and trigger it per-step from the <code>Aux</code> lane.</li>
+        <li><strong><code>Aux</code> Lane Power Tools:</strong> Besides Micro-Tables, the <code>Aux</code> lane supports Cirklon-style <strong>Accumulators</strong> (progressive transpose per loop), <strong>Step Jumps</strong>, and Elektron-style <strong>Conditional Trigs</strong> (<code>Fill / !Fill / 1st / !1st / Pre / !Pre / Every N:M</code>).</li>
+        <li><strong>16 RLE-Compressed CRC32 Flash Banks (<code>SAVE</code>):</strong> Streamlined 6-action manager (<code>Save / Load / Init / ClrTrk / ClrLn / Erase</code>). Use <strong>White Keys 1–16</strong> (or <kbd>K1</kbd>/<kbd>SELECT</kbd>) to pick Bank <code>B1–B16</code> (LEDs stay lit on saved banks and blink on the selected slot) and <strong>Black Keys 1–6</strong> (or <kbd>K2</kbd>/<kbd>PRESETS</kbd>) to pick the Action, then press <kbd>OCT+</kbd> to confirm.</li>
       </ul>
     </article>
+
     <article id="seq1-m-flash" class="manual-chapter">
-      <h3>9. Flashing, BLE-MIDI &amp; Stock Recovery</h3>
+      <h3>10. Flashing, BLE-MIDI, Hardware Backup &amp; Recovery</h3>
       <ul>
-        <li><strong>Flashing:</strong> Close all DAWs/MIDI apps (USB-MIDI is exclusive on Windows), connect the powered-on FM-1 via USB, open <strong>Flash &amp; Update</strong> in Chrome/Edge, click <strong>Connect device</strong>, tick the backup box, and click <strong>Start update</strong>.</li>
-        <li><strong>BLE-MIDI:</strong> Enabled automatically at boot in <code>Peripheral</code> mode (all 16 tracks send over USB + BLE). Connect directly inside iPad/iOS apps (e.g. AUM, GarageBand) or via MIDIberry + loopMIDI on Windows 11.</li>
-        <li><strong>Recovery:</strong> Expand <em>Recovery &amp; force update</em> in <strong>Flash &amp; Update</strong> to restore M-VAVE <strong>Original V15</strong> at any time.</li>
+        <li><strong>Flashing Hardware FM-1:</strong> Close all DAWs and MIDI apps first (on Windows, <code>USB-Midi</code> is single-client exclusive). Power on the FM-1 normally, connect via USB, open <strong>Flash &amp; Update</strong> in Chrome or Edge, click <strong>Connect device</strong>, tick the backup checkbox, and click <strong>Start update</strong>.</li>
+        <li><strong>Direct Hardware Backup &amp; Restore (<code>Projects &amp; Patterns</code>):</strong> Connect your FM-1 over USB-MIDI or BLE-MIDI, click <strong>Connect FM-1</strong>, and export/import single banks (<code>.seq1</code>) or full 16-bank archives (<code>.seq1bank</code>) with CRC32 verification and power-loss-safe writes. Transfer banks directly between hardware and browser simulator with <code>→ Sim</code> / <code>→ FM-1</code>, or wipe browser saves with <strong>Reset Sim Flash</strong>.</li>
+        <li><strong>BLE-MIDI &amp; Audio/Clock Routing:</strong> BLE-MIDI starts automatically in <code>Peripheral</code> mode (all 16 tracks output over USB + BLE + TRS DIN). Connect directly in iPad/iOS apps (AUM, GarageBand) or via MIDIberry + loopMIDI on Windows. Configure analog sync clock/reset output and MIDI clock/thru on the <kbd>GLO</kbd> screen (save defaults with <kbd>GLO</kbd>+<kbd>OCT+</kbd>).</li>
+        <li><strong>Stock V15 Recovery:</strong> SEQ-1 uses dedicated Flash storage and does not read stock V15 projects. You can restore M-VAVE <strong>Original V15</strong> at any time via <em>Recovery &amp; force update</em> in <strong>Flash &amp; Update</strong>.</li>
       </ul>
     </article>
   </div>
@@ -655,7 +694,7 @@ function Apply-Seq1Branding {
         await hwList(false);
         hwBtnConn.textContent = 'Reconnect';
       } catch (e) {
-        setHwStatus('No response from FM-1 (' + e.message + '). Make sure the latest SEQ-1 v0.3.0 build is flashed via Flash & Update, and close any DAW using USB-MIDI.', 0);
+        setHwStatus('No response from FM-1 (' + e.message + '). Make sure the latest SEQ-1 v0.3.1 build is flashed via Flash & Update, and close any DAW using USB-MIDI.', 0);
       }
       setHwBusy(false);
     };
@@ -699,7 +738,7 @@ function Apply-Seq1Branding {
         const { img } = await hwReadBank(idx, 'Backup All (' + (k + 1) + '/' + usedIdx.length + ') Bank ' + (idx + 1));
         archive.set(img, BANK_BASE + idx * BANK_STRIDE);
       }
-      downloadBlob(archive, 'SEQ-1_v0.3.0_HW_AllBanks.seq1bank');
+      downloadBlob(archive, 'SEQ-1_v0.3.1_HW_AllBanks.seq1bank');
       setHwStatus('Backed up all ' + usedIdx.length + ' saved banks from FM-1 (.seq1bank, CRC32 verified)!', 100);
     } catch (e) { setHwStatus('Backup All error: ' + e.message, 0); }
     setHwBusy(false);
