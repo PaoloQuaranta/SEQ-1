@@ -2,15 +2,13 @@
 /* Browser platform adapter: in-memory display, storage and MIDI input. */
 #include "fm_patch.h"
 #include "internal.h"
-#include "sampledrum.h"
-#include "fm1_sea.h"
 #include "fm1_engine_control.h"
 #include "audio_output.h"
 #include "fm1_audio_io.h"
 #include "seq/seq_audio.h"
 #include "seq/seq_core.h"
+#include "seq/seq_ui.h"
 #include <string.h>
-#include <stdlib.h>
 
 #ifdef __wasm__
 #define EXPORT(name) __attribute__((export_name(name)))
@@ -18,7 +16,7 @@
 #define EXPORT(name)
 #endif
 
-enum { FLASH_BYTES = GROOVE_FLASH_BYTES, MIDI_QUEUE = 64, STATE_BYTES = 225 };
+enum { FLASH_BYTES = GROOVE_FLASH_BYTES, MIDI_QUEUE = 64, STATE_BYTES = 226 };
 static struct fm1_controls controls;
 static uint16_t pixels[240 * 240];
 static uint8_t leds[41], flash[FLASH_BYTES], state[STATE_BYTES];
@@ -30,9 +28,6 @@ static uint8_t radio_features, radio_role;
 static struct { uint8_t data[3], count; } midi[MIDI_QUEUE];
 static int32_t previous[FM1_BLOCK_WORDS];
 static float output[FM1_BLOCK_WORDS];
-static int16_t *sample_input;
-static uint8_t *sample_encoded;
-static unsigned sample_frames, sample_bytes;
 extern void groove_screen_snapshot(uint8_t state[8]);
 extern int groove_screen_open(unsigned target);
 extern int groove_screen_preset(unsigned slot);
@@ -191,6 +186,23 @@ EXPORT("sim_midi_output") unsigned sim_midi_output(void)
     memcpy(file_buffer, midi_capture[at].data, n);
     return n | (unsigned)midi_capture[at].port << 8;
 }
+/* Pack one browser dispatch into the existing transfer scratch buffer.
+ * Each USB message is prefixed by its length. The raw per-port capture
+ * above remains available to tests. Leave any excess for the next block. */
+EXPORT("sim_midi_batch") unsigned sim_midi_batch(void)
+{
+    enum { MAX_MESSAGE = 16 };
+    unsigned used = 0;
+    while (capture_read != capture_write && used + 1U + MAX_MESSAGE <= sizeof file_buffer) {
+        unsigned at = capture_read++ & 255U;
+        unsigned n = midi_capture[at].bytes;
+        if (midi_capture[at].port != FM1_MIDI_USB || n > MAX_MESSAGE) continue;
+        file_buffer[used++] = n;
+        memcpy(file_buffer + used, midi_capture[at].data, n);
+        used += n;
+    }
+    return used;
+}
 EXPORT("sim_midi_setting") unsigned sim_midi_setting(unsigned track, unsigned parameter)
 { return track < 8 ? groove_midi_setting(track, parameter) : 0; }
 EXPORT("sim_midi_edit") void sim_midi_edit(unsigned track, unsigned parameter, int delta)
@@ -219,9 +231,6 @@ EXPORT("sim_boot") void sim_boot(unsigned clear)
     /* Bit 0 clears storage; bit 1 previews the device startup animation. */
     if (clear & 1U) {
         memset(flash, 255, sizeof flash);
-        unsigned bytes;
-        const uint8_t *factory = sampledrum_factory(&bytes);
-        if (bytes <= GROOVE_SAMPLE_BYTES) memcpy(flash + GROOVE_SAMPLE_OFFSET, factory, bytes);
         ++flash_revision;
     }
     memset(&controls, 0, sizeof controls); controls.battery = 900; controls.knob = 1023;
@@ -251,6 +260,7 @@ EXPORT("sim_control") void sim_control(unsigned kind, unsigned index, int value)
 }
 EXPORT("sim_release") void sim_release(void)
 {
+    seq_ui_web_cancel_holds();
     controls.keys = controls.buttons = 0;
     memset(controls.encoders, 0, sizeof controls.encoders); fm1_web_control();
 }
@@ -258,8 +268,7 @@ EXPORT("sim_clear") void sim_clear(void)
 {
     /* Clear all 16 SEQ-1 Flash banks + globals cleanly, keeping monitor volume. */
     unsigned level = controls.knob;
-    memset(flash, 255, sizeof flash); ++flash_revision;
-    sim_boot(0);
+    sim_boot(1);
     sim_control(3, 0, (int)level);
 }
 EXPORT("sim_panic") void sim_panic(void)
@@ -374,14 +383,16 @@ EXPORT("sim_state") const uint8_t *sim_state(void)
     for (unsigned t = 0; t < GROOVE_TRACKS; ++t) {
         struct groove_view v; groove_get_view(t, state[2], &v); unsigned at = 8 + t * 20;
         state[at] = v.type; state[at + 1] = v.program; state[at + 2] = v.volume; state[at + 3] = v.level;
-        state[at + 4] = v.muted; state[at + 5] = v.solo; state[at + 6] = v.playing; state[at + 7] = v.play_step;
+        state[at + 4] = v.muted; state[at + 5] = v.solo; state[at + 6] = seq.playing; state[at + 7] = v.play_step;
         state[at + 8] = v.clock_mode; state[at + 9] = v.clock_state;
         state[at + 10] = (uint8_t)v.tempo; state[at + 11] = (uint8_t)(v.tempo >> 8);
         memcpy(state + at + 12, &v.active_steps, 8);
         state[209 + t] = v.sequence_length;
         state[217 + t] = v.next_length;
     }
-    memcpy(state + 168, leds, sizeof leds); return state;
+    memcpy(state + 168, leds, sizeof leds);
+    state[225] = seq_ui_web_live_keys();
+    return state;
 }
 EXPORT("sim_pixels") const uint16_t *sim_pixels(void) { return pixels; }
 EXPORT("sim_frame_revision") uint32_t sim_frame_revision(void) { return frame_revision; }
@@ -390,36 +401,6 @@ EXPORT("sim_frame_changes") unsigned sim_frame_changes(void)
 EXPORT("sim_flash") uint8_t *sim_flash(void) { return flash; }
 EXPORT("sim_flash_revision") uint32_t sim_flash_revision(void) { return flash_revision; }
 EXPORT("sim_file") uint8_t *sim_file(void) { return file_buffer; }
-EXPORT("sim_factory") const uint8_t *sim_factory(void)
-{ return sampledrum_factory(NULL); }
-EXPORT("sim_factory_size") unsigned sim_factory_size(void)
-{ unsigned bytes; (void)sampledrum_factory(&bytes); return bytes; }
-EXPORT("sim_sample_alloc") int16_t *sim_sample_alloc(unsigned frames)
-{
-    free(sample_input); free(sample_encoded); sample_encoded = NULL; sample_input = NULL;
-    sample_bytes = sample_frames = 0;
-    if (!frames || frames > SAMPLE_DRUM_MAX_FRAMES) return NULL;
-    sample_input = malloc(((frames + 319U) / 320U) * 640U);
-    if (sample_input) sample_frames = frames;
-    return sample_input;
-}
-EXPORT("sim_sample_encode") const uint8_t *sim_sample_encode(void)
-{
-    free(sample_encoded);
-    sample_encoded = sampledrum_encode(sample_input, sample_frames, &sample_bytes);
-    return sample_encoded;
-}
-EXPORT("sim_sample_bytes") unsigned sim_sample_bytes(void) { return sample_bytes; }
-EXPORT("sim_sample_bank") int sim_sample_bank(unsigned bytes)
-{
-    /* Browser worker writes only the sample portion of its private Flash array. */
-    if (bytes < 512 || bytes > GROOVE_SAMPLE_BYTES) return -1;
-    ++flash_revision;
-    groove_fm_library_init();
-    groove_samples_init();
-    while (groove_samples_status() == 1) groove_samples_poll();
-    return groove_samples_status() == 2 ? 0 : -1;
-}
 EXPORT("sim_export") int sim_export(void) { return groove_project_export(file_buffer, sizeof file_buffer); }
 EXPORT("sim_import") int sim_import(unsigned bytes) { return groove_project_import(file_buffer, bytes); }
 EXPORT("sim_library_read") int sim_library_read(unsigned bank) { return groove_fm_library_read(bank,file_buffer); }

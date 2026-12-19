@@ -2,7 +2,7 @@
 /* SEQ-1 Real-Time Audio Engine:
  *   1) Sample-accurate 96 PPQN Master Clock (44.1 kHz / 128-frame blocks)
  *   2) Hybrid Stereo DAC:
- *      - AUDITION: 8-voice rich fixed-point micro-synth (Bass / EP / Bell / Drum) + Metronome
+ *      - AUDITION: 12-voice fixed-point micro-synth (Bass / EP / Bell / Drum) + Metronome
  *      - SYNC: 2-ch Analog Clock (L) + Reset/Trigger (R) pulses (5 ms)
  *      - OFF: Silence (for pure MIDI / USB+BT pass-through)
  * All ISR code & lookup tables live in internal SRAM via FM1_AUDIO_CODE/DATA.
@@ -21,7 +21,7 @@
 
 enum {
     AUD_VOICES      = 12,
-    AUD_CMD_QUEUE   = 64,
+    AUD_CMD_QUEUE   = 256,   /* room for 96 releases and 96 new attacks */
     PULSE_SAMPLES   = 220,    /* ~5.0 ms crisp analog trigger @ 44.1 kHz */
     SYNC_AMP_Q23    = 7000000 /* ~83% full scale Q23 for strong analog sync */
 };
@@ -32,7 +32,8 @@ enum aud_cmd_type {
     AUD_CMD_PANIC,
     AUD_CMD_CLICK,
     AUD_CMD_TRIG_R,
-    AUD_CMD_RESET_CLK
+    AUD_CMD_RESET_CLK,
+    AUD_CMD_LINK = 128  /* low seven bits carry the source pitch */
 };
 
 typedef struct {
@@ -46,6 +47,7 @@ typedef struct {
     uint32_t phase;
     uint32_t phase2;
     uint32_t inc;
+    uint32_t target_inc;
     int32_t  env;       /* Q15 0..32767 */
     int32_t  fenv;      /* brightness / pitch-sweep Q15 */
     int32_t  lp;        /* 1-pole low-pass state */
@@ -67,6 +69,7 @@ static const uint32_t top_oct_inc[12] FM1_AUDIO_DATA = {
 
 static volatile uint32_t cfg_bpm_x10 = 1200U;
 static volatile uint8_t  cfg_playing = 0;
+static volatile uint8_t  cfg_preview = 0;
 static volatile uint8_t  cfg_ext_clk = 0;
 static volatile uint8_t  cfg_dac_mode = SEQ_DAC_AUDITION;
 static volatile uint8_t  cfg_volume = 115;
@@ -94,7 +97,10 @@ static void push_cmd(uint8_t type, uint8_t a, uint8_t b, uint8_t c)
 {
     uint32_t w = cmd_write;
     uint32_t r = cmd_read;
-    if ((uint32_t)(w - r) >= AUD_CMD_QUEUE) return;
+    uint32_t used = w - r;
+    if (used >= AUD_CMD_QUEUE) return;
+    /* Reserve the last slot for a panic so a dropped release cannot hang. */
+    if (used == AUD_CMD_QUEUE - 1U) type = AUD_CMD_PANIC;
     aud_cmd_t *slot = &cmd_ring[w & (AUD_CMD_QUEUE - 1U)];
     slot->type = type;
     slot->a = a;
@@ -119,6 +125,7 @@ void seq_audio_init(void)
     voice_rr = 0;
     cfg_bpm_x10 = 1200U;
     cfg_playing = 0;
+    cfg_preview = 0;
     cfg_ext_clk = 0;
     cfg_dac_mode = SEQ_DAC_AUDITION;
     cfg_volume = 115;
@@ -148,9 +155,19 @@ void seq_audio_ext_clock_pulse(void)
     fm1_control_request();
 }
 
+void seq_audio_preview_clock(uint8_t enabled)
+{
+    cfg_preview = enabled;
+}
+
 void seq_audio_note_on(uint8_t track, uint8_t note, uint8_t vel)
 {
     push_cmd(AUD_CMD_NOTE_ON, track, note, vel);
+}
+
+void seq_audio_link_note(uint8_t track, uint8_t note, uint8_t vel, uint8_t from, uint8_t slide)
+{
+    push_cmd(AUD_CMD_LINK | from, track | (slide ? 128U : 0U), note, vel);
 }
 
 void seq_audio_note_off(uint8_t track, uint8_t note)
@@ -214,6 +231,22 @@ static FM1_AUDIO_CODE void process_cmds(void)
         SEQ_BARRIER();
         aud_cmd_t c = cmd_ring[r & (AUD_CMD_QUEUE - 1U)];
         r++;
+        if (c.type & AUD_CMD_LINK) {
+            uint8_t slide = c.a & 128U;
+            c.a &= 15U;
+            for (unsigned i = 0; i < AUD_VOICES; ++i) {
+                aud_voice_t *v = &voices[i];
+                if (!v->active || !v->gate || v->track != c.a || v->note != (c.type & 127U)) continue;
+                v->note = c.b;
+                v->vel = c.c;
+                v->target_inc = note_to_inc(c.b);
+                if (!slide) v->inc = v->target_inc;
+                c.type = 0;
+                break;
+            }
+            if (!c.type) continue;
+            c.type = AUD_CMD_NOTE_ON;
+        }
         if (c.type == AUD_CMD_NOTE_ON) {
             unsigned slot = AUD_VOICES;
             /* Monophonic steal for Bass (T1) & Drums (T4) so bass/kick stay super punchy. */
@@ -234,7 +267,10 @@ static FM1_AUDIO_CODE void process_cmds(void)
                     if (!voices[i].active) { slot = i; break; }
                 }
             }
-            if (slot == AUD_VOICES) slot = voice_rr++ & (AUD_VOICES - 1U);
+            if (slot == AUD_VOICES) {
+                slot = voice_rr;
+                if (++voice_rr == AUD_VOICES) voice_rr = 0;
+            }
 
             aud_voice_t *v = &voices[slot];
             v->active = 1U;
@@ -242,7 +278,7 @@ static FM1_AUDIO_CODE void process_cmds(void)
             v->track = c.a;
             v->note = c.b;
             v->vel = c.c ? c.c : 100U;
-            v->inc = note_to_inc(c.b);
+            v->inc = v->target_inc = note_to_inc(c.b);
             v->phase = 0;
             v->phase2 = 0;
             v->env = 32767;
@@ -307,14 +343,14 @@ FM1_AUDIO_CODE void seq_audio_render(int32_t *output, unsigned frames)
     unsigned sync_div = sync_ticks_divisor(dac_mode);
     uint32_t new_ticks = 0;
 
-    if (playing && !ext_clk) {
+    if (playing ? !ext_clk : cfg_preview) {
         const uint64_t step_per_block = (uint64_t)bpm_x10 * (uint64_t)SEQ_PPQN * (uint64_t)frames;
         const uint64_t tick_thresh = (uint64_t)FM1_SAMPLE_RATE * 600ULL;
         clk_accum += step_per_block;
         while (clk_accum >= tick_thresh) {
             clk_accum -= tick_thresh;
             ++new_ticks;
-            if (sync_div) {
+            if (playing && sync_div) {
                 if (sync_tick_mod == 0U) pulse_l_rem = PULSE_SAMPLES;
                 if (++sync_tick_mod >= sync_div) sync_tick_mod = 0U;
             }
@@ -345,7 +381,7 @@ FM1_AUDIO_CODE void seq_audio_render(int32_t *output, unsigned frames)
         return;
     }
 
-    /* Mode 0: AUDITION LITE 8-voice micro-synth (punchy & distinct per track). */
+    /* Mode 0: audition micro-synth. */
     for (unsigned f = 0; f < frames; ++f) {
         int32_t mix_l = 0;
         int32_t mix_r = 0;
@@ -354,6 +390,13 @@ FM1_AUDIO_CODE void seq_audio_render(int32_t *output, unsigned frames)
             aud_voice_t *v = &voices[i];
             if (!v->active) continue;
 
+            /* Smooth the local audition pitch without resetting the oscillator. */
+            if (v->inc != v->target_inc) {
+                int32_t d = (int32_t)v->target_inc - (int32_t)v->inc;
+                /* Reach ~90% of the interval in 53 ms at 44.1 kHz. */
+                if (d > -1024 && d < 1024) v->inc = v->target_inc;
+                else v->inc += d >> 10;
+            }
             int32_t s = 0;
             if (v->timbre == 0U) {
                 /* Track 1/5: Punchy Saw+Sub Analog Pluck Bass (rich harmonics -> loud on laptops!). */
@@ -415,8 +458,10 @@ FM1_AUDIO_CODE void seq_audio_render(int32_t *output, unsigned frames)
                 mix_l += sample;
                 mix_r += (sample * 6) >> 3;
             }
-            int32_t step = v->gate ? v->decay : 28;
-            v->env -= step;
+            /* Keep the same oscillator alive throughout a legato phrase.
+             * Drums retain their one-shot envelope. */
+            if (!v->gate) v->env -= 28;
+            else if (v->timbre == 3U || v->env > 18000) v->env -= v->decay;
             if (v->env <= 0) {
                 v->env = 0;
                 v->active = 0;

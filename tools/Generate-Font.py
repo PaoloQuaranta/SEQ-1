@@ -135,11 +135,15 @@ def emit_font(out, prefix: str, face: str, px: int, weight: int, charset=None):
         chunk = ", ".join(f"0x{b:02x}" for b in blob[i:i+16])
         out.append(f"    {chunk},")
     out.append("};")
+    if len(glyphs) != 95:
+        raise ValueError("Expected printable ASCII")
     out.append(f"static const seq_glyph_t {prefix}_glyphs[95] = {{")
     for off, w, h, xo, yo, adv in glyphs:
+        if not (0 <= off < 2048 and -2 <= xo < 2 and all(0 <= v < 16 for v in (w, h, yo, adv))):
+            raise ValueError(f"Glyph exceeds packed metrics: {(off, w, h, xo, yo, adv)}")
         out.append(f"    {{{off}U, {w}U, {h}U, {xo}, {yo}, {adv}U}},")
     out.append("};")
-    out.append(f"static const seq_font_t {prefix} = {{{height}U, {ascent}U, {prefix}_glyphs, {prefix}_data}};")
+    out.append(f"static const seq_font_t {prefix} = {{{height}U, {ascent}U, 126U, {prefix}_glyphs, {prefix}_data}};")
     out.append("")
 
 def main():
@@ -151,25 +155,22 @@ def main():
         "#include <stdint.h>",
         "",
         "typedef struct {",
-        "    uint16_t offset;",
-        "    uint8_t  w, h;",
-        "    int8_t   xoff, yoff;",
-        "    uint8_t  adv;",
+        "    unsigned offset:11, w:4, h:4;",
+        "    signed int xoff:2;",
+        "    unsigned yoff:4, adv:4;",
         "} seq_glyph_t;",
         "",
         "typedef struct {",
         "    uint8_t            height;",
         "    uint8_t            ascent;",
+        "    uint8_t            max_ch;",
         "    const seq_glyph_t *glyphs;",
         "    const uint8_t     *data;",
         "} seq_font_t;",
         "",
     ]
-    # Larger, high-legibility geometric DIN-style fonts for 1.3" 240x240 TFT:
-    # sm = 15px Medium (capH=11), md = 18px Bold (capH=13), lg = 28px Bold (capH=20, trimmed charset).
+    # Bold is drawn from the same bitmap with a one-pixel overstrike.
     emit_font(out, "seq_font_sm", "Bahnschrift Condensed", 15, 500)
-    emit_font(out, "seq_font_md", "Bahnschrift Condensed", 18, 700)
-    emit_font(out, "seq_font_lg", "Bahnschrift Condensed", 28, 700, charset=" 0123456789ABCDEFG#b+-.")
     out.append("#endif /* SEQ_FONT_H */")
 
     dst = os.path.join(os.path.dirname(__file__), "..", "app", "seq", "seq_font.h")

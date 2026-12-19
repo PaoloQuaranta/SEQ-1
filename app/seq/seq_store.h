@@ -5,14 +5,21 @@
 #include <stdint.h>
 
 enum {
+    SEQ_BANK_VER = 7, /* Also gates the bank-transfer SysEx commands. */
     SEQ_STORE_BANKS = 16
 };
+enum {
+    SEQ_BANK_EMPTY, SEQ_BANK_SAVED, SEQ_BANK_INVALID
+};
 
-/* Refresh in-RAM bitmask of valid CRC32 project banks & boot-load globals + last bank. */
+/* Refresh in-RAM index of valid CRC32 project banks & boot-load globals + last bank. */
 void    seq_store_boot_load(void);
 void    seq_store_refresh_index(void);
-uint8_t seq_store_bank_used(uint8_t bank);
-uint8_t seq_store_bank_tag(uint8_t bank); /* 0=User/Saved, 1=Init, 2=Demo */
+uint8_t seq_store_bank_state(uint8_t bank);
+static inline uint8_t seq_store_bank_used(uint8_t bank)
+{
+    return seq_store_bank_state(bank) == SEQ_BANK_SAVED;
+}
 
 /* Dual-sector ping-pong Global Device Settings (DAC mode, Clock, MIDI, Master pot, last bank). */
 int seq_store_save_globals(void);

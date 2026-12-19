@@ -8,10 +8,10 @@
  *   6) Genetic Breeding (Pattern A <-> B Morph) & Steve Reich Process Minimalism (Additive / Phase)
  */
 #include "seq_gen.h"
-#include "seq_core.h"
+#include "seq_cond.h"
 #include <string.h>
 
-#define SZ_FN __attribute__((minsize))
+#define SZ_FN __attribute__((noinline, minsize))
 #define SZ_NI __attribute__((noinline, minsize))
 
 static SZ_NI int clamp_i(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -34,17 +34,16 @@ static const char *const pc_names[12] = {
 static const char *const tonnetz_move_names[7] = {
     "Home", "Parallel", "Leading", "Relative", "Slide", "NegHarm", "Bartok"
 };
-static const char *const tonnetz_rate_names[5] = {
-    "Manual", "1/2 Bar", "1 Bar", "2 Bars", "4 Bars"
+static const char *const tonnetz_rate_names[SEQ_HARMONY_RATES] = {
+    "Manual", "1/2 Bar", "1 Bar", "2 Bars", "4 Bars", "8 Bars", "16 Bars"
 };
-static const uint16_t tonnetz_rate_ticks[5] = { 0, 192, 384, 768, 1536 };
 
 const char *seq_tonnetz_move_name(uint8_t move) { return tonnetz_move_names[move < 7U ? move : 0]; }
-const char *seq_tonnetz_rate_name(uint8_t rate) { return tonnetz_rate_names[rate < 5U ? rate : 0]; }
+const char *seq_tonnetz_rate_name(uint8_t rate) { return tonnetz_rate_names[rate < SEQ_HARMONY_RATES ? rate : 0]; }
 
 static SZ_NI uint8_t scale_is_minor(uint8_t sc)
 {
-    return (sc == 1U || sc == 2U || sc == 3U || sc == 6U || sc == 7U || sc == 10U) ? 1U : 0U;
+    return sc == 2U || sc == 3U || sc == 4U || sc == 7U || sc == 8U || sc == 10U;
 }
 
 static SZ_FN void tonnetz_transform(uint8_t move, uint8_t *root_pc, uint8_t *is_minor)
@@ -75,19 +74,9 @@ SZ_FN void seq_tonnetz_init(void)
     uint8_t r = seq.global_root % 12U;
     uint8_t m = scale_is_minor(seq.global_scale);
     tz->root_pc = r; tz->is_minor = m;
-    tz->prog_len = 4U; tz->prog_rate = 2U; /* 1 Bar */
-    tz->prog_step = 0; tz->last_move = 0;
-
-    static const uint8_t demo_moves[4] = { 0, 2, 3, 2 };
-    uint8_t cr = r, cm = m;
-    for (uint8_t i = 0; i < 16U; ++i) {
-        if (i < 4U) {
-            if (demo_moves[i]) tonnetz_transform(demo_moves[i], &cr, &cm);
-            tz->prog_root[i] = cr; tz->prog_minor[i] = cm;
-        } else {
-            tz->prog_root[i] = r; tz->prog_minor[i] = m;
-        }
-    }
+    tz->prog_len = 4U;
+    memset(tz->prog_root, r, sizeof tz->prog_root);
+    memset(tz->prog_minor, m, sizeof tz->prog_minor);
 }
 
 SZ_FN void seq_tonnetz_reset_home(void)
@@ -96,6 +85,7 @@ SZ_FN void seq_tonnetz_reset_home(void)
     tz->root_pc = seq.global_root % 12U;
     tz->is_minor = scale_is_minor(seq.global_scale);
     tz->last_move = 0;
+    seq_harmony_update();
 }
 
 SZ_FN void seq_tonnetz_apply_move(uint8_t move, uint8_t store_slot)
@@ -107,6 +97,7 @@ SZ_FN void seq_tonnetz_apply_move(uint8_t move, uint8_t store_slot)
         uint8_t s = tz->prog_step < 16U ? tz->prog_step : 0U;
         tz->prog_root[s] = tz->root_pc; tz->prog_minor[s] = tz->is_minor;
     }
+    seq_harmony_update();
 }
 
 SZ_FN void seq_tonnetz_select_step(uint8_t step)
@@ -117,24 +108,24 @@ SZ_FN void seq_tonnetz_select_step(uint8_t step)
     tz->prog_step = step % len;
     tz->root_pc = tz->prog_root[tz->prog_step] % 12U;
     tz->is_minor = tz->prog_minor[tz->prog_step] ? 1U : 0U;
+    seq_harmony_update();
 }
 
 SZ_FN void seq_tonnetz_tick(void)
 {
     seq_tonnetz_t *tz = &seq.tonnetz;
-    if (tz->prog_rate == 0U || tz->prog_len <= 1U) return;
-    uint16_t period = tonnetz_rate_ticks[tz->prog_rate < 5U ? tz->prog_rate : 2U];
-    if (period > 0U && seq.total_ticks > 0U && (seq.total_ticks % period) == 0U) {
+    if (!seq.conduct.engine || tz->prog_rate == 0U || tz->prog_len <= 1U) return;
+    uint32_t period = (uint32_t)SEQ_PPQN << tz->prog_rate;
+    if (seq.total_ticks > 0U && (seq.total_ticks % period) == 0U) {
         seq_tonnetz_select_step((uint8_t)((tz->prog_step + 1U) % tz->prog_len));
     }
 }
 
 SZ_NI void seq_tonnetz_triad_pcs(uint8_t out_pcs[3])
 {
-    uint8_t r = seq.tonnetz.root_pc % 12U;
-    out_pcs[0] = r;
-    out_pcs[1] = (uint8_t)((r + (seq.tonnetz.is_minor ? 3U : 4U)) % 12U);
-    out_pcs[2] = (uint8_t)((r + 7U) % 12U);
+    const seq_harmony_chord_t *h = &seq.harmony;
+    for (unsigned i = 0; i < 3; ++i)
+        out_pcs[i] = (h->root + h->intervals[i % h->count]) % 12;
 }
 
 SZ_NI void seq_tonnetz_chord_name(uint8_t root_pc, uint8_t is_minor, char out[10])
@@ -392,23 +383,6 @@ SZ_FN const seq_pattern_t *seq_gen_breed_parent_b(uint8_t track, char label[8])
     }
 }
 
-/* Returns bit0=fire, bit1=use_b, bit2=mutated, bit3=ta, bit4=tb for Breed visualizer. */
-SZ_NI uint8_t seq_gen_breed_vis_step(uint8_t track, const seq_pattern_t *pb, uint8_t pb_used, uint8_t s)
-{
-    const seq_pattern_t *p = seq_track_pat(track);
-    uint8_t la = lane_len(p, SEQ_LANE_TRIG), lb = lane_len(pb, SEQ_LANE_TRIG);
-    const seq_pattern_t *pbs = pb_used ? pb : p;
-    uint32_t h = det_hash((uint32_t)p->gen.seed * 73U + s * 29U + track * 11U);
-    uint8_t use_b = ((h % 100U) < p->gen.p1) ? 1U : 0U;
-    uint8_t ta = (p->trig[s % la].flags & SEQ_TRIG_ACTIVE) ? 1U : 0U;
-    uint8_t tb = (pbs->trig[pb_used ? (s % lb) : ((s + 3U) % la)].flags & SEQ_TRIG_ACTIVE) ? 1U : 0U;
-    uint8_t fire = use_b ? tb : ta;
-    uint8_t mut_t = (p->gen.p2 > 0U && (((h >> 16) % 100U) < (p->gen.p2 / 2U))) ? 1U : 0U;
-    uint8_t mut_p = (p->gen.p2 > 0U && (((h >> 20) % 100U) < p->gen.p2)) ? 1U : 0U;
-    if (mut_t) fire ^= 1U;
-    return (uint8_t)(fire | (use_b << 1) | ((mut_t | mut_p) << 2) | (ta << 3) | (tb << 4));
-}
-
 static SZ_FN void seq_gen_breed_step_parent_b(uint8_t track, int delta)
 {
     if (track >= SEQ_TRACKS || !delta) return;
@@ -495,29 +469,6 @@ SZ_FN void seq_gen_get_motif_notes(uint8_t track, uint8_t n, uint8_t out_notes[1
     for (uint8_t i = 0; i < n; ++i) out_notes[i] = apply_oct(ev[i].note, ev[i].oct);
 }
 
-SZ_FN uint8_t seq_gen_get_pat_notes(uint8_t track, uint8_t max_n, uint8_t out_notes[16])
-{
-    if (track >= SEQ_TRACKS) return 0;
-    if (max_n > 16U) max_n = 16U;
-    const seq_pattern_t *p = seq_track_pat(track);
-    uint8_t tlen = lane_len(p, SEQ_LANE_TRIG);
-    uint8_t got = 0;
-    for (uint8_t s = 0; s < tlen && got < max_n; ++s) {
-        if (p->trig[s].flags & SEQ_TRIG_ACTIVE) {
-            pat_ev_t ev; read_pat_step(p, s, &ev);
-            out_notes[got++] = apply_oct(ev.note, ev.oct);
-        }
-    }
-    if (got == 0U && pat_has_custom_pitch(p)) {
-        uint8_t plen = lane_len(p, SEQ_LANE_PITCH);
-        for (uint8_t s = 0; s < plen && got < max_n; ++s) {
-            pat_ev_t ev; read_pat_step(p, s, &ev);
-            out_notes[got++] = apply_oct(ev.note, ev.oct);
-        }
-    }
-    return got;
-}
-
 /* ==================== EDITABLE GRAMMAR SEQUENCE HELPERS ==================== */
 
 static const char *const gram_op_names[SEQ_GRAM_OP_COUNT] = {
@@ -582,7 +533,6 @@ static SZ_FN void grammar_set_op(seq_gen_cfg_t *g, uint8_t slot, uint8_t op)
 }
 
 const char *seq_gen_grammar_op_name(uint8_t op) { return gram_op_names[op < SEQ_GRAM_OP_COUNT ? op : 0U]; }
-const char *seq_gen_grammar_op_short(uint8_t op) { return gram_op_short[op < SEQ_GRAM_OP_COUNT ? op : 0U]; }
 char seq_gen_grammar_op_char(uint8_t op) { return gram_op_chars[op < SEQ_GRAM_OP_COUNT ? op : 0U]; }
 
 /* ==================== GENERATOR METADATA & PARAM HELPERS ==================== */
@@ -594,10 +544,8 @@ static const char *const cnt_mode_names[4]  = { "Tintin.", "Contra", "Obliq.", "
 static const char *const cnt_voice_names[4] = { "1st Up", "1st Dn", "2nd Up", "Alt" };
 static const char *const proc_mode_names[3] = { "Breed", "Addit.", "Phase" };
 
-SZ_FN void seq_gen_reset_rt(uint8_t track)
+static SZ_NI void init_runtime(seq_gen_rt_t *rt)
 {
-    if (track >= SEQ_TRACKS) return;
-    seq_gen_rt_t *rt = &seq.tracks[track].gen_rt;
     memset(rt, 0, sizeof *rt);
     for (uint8_t i = 0; i < 8U; ++i) {
         rt->cr_order[i] = i;
@@ -605,6 +553,11 @@ SZ_FN void seq_gen_reset_rt(uint8_t track)
         rt->canon_hist[i] = 60U;
     }
     rt->last_src_note = -1;
+}
+
+SZ_FN void seq_gen_reset_rt(uint8_t track)
+{
+    if (track < SEQ_TRACKS) init_runtime(&seq.tracks[track].gen_rt);
 }
 
 static const uint8_t gen_defs[SEQ_GEN_COUNT][5] = {
@@ -847,28 +800,27 @@ static SZ_NI void fmt_s_suf(char *out, int val, const char *suf)
     if (suf) strcat(out, suf);
 }
 
-SZ_NI void seq_gen_param_value(const seq_gen_cfg_t *g, uint8_t idx, char out[12], unsigned *pct)
+SZ_NI void seq_gen_param_value(const seq_gen_cfg_t *g, uint8_t idx, char out[12])
 {
-    strcpy(out, "--"); *pct = 0;
+    strcpy(out, "--");
     if (idx >= 4U) return;
     switch (g->engine) {
     case SEQ_GEN_EUCLID: {
         uint8_t st = g->p2 >= 2U ? g->p2 : 16U;
-        if (idx == 0U) { fmt_u(out, g->p1); *pct = (unsigned)g->p1 * 100U / st; }
-        else if (idx == 1U) { fmt_u(out, st); *pct = (unsigned)st * 100U / 32U; }
-        else if (idx == 2U) { fmt_u(out, g->p3 % st); *pct = (unsigned)(g->p3 % st) * 100U / st; }
-        else { fmt_s(out, (int)g->p4 - 2); *pct = (unsigned)g->p4 * 25U; }
+        if (idx == 0U) { fmt_u(out, g->p1); }
+        else if (idx == 1U) { fmt_u(out, st); }
+        else if (idx == 2U) { fmt_u(out, g->p3 % st); }
+        else { fmt_s(out, (int)g->p4 - 2); }
         break;
     }
     case SEQ_GEN_CHANGE_RING:
-        if (idx == 0U) { strcpy(out, cr_method_names[g->submode & 3U]); *pct = (g->submode & 3U) * 33U; }
-        else if (idx == 1U) { fmt_u(out, g->p1); *pct = (unsigned)(g->p1 - 4U) * 25U; }
+        if (idx == 0U) { strcpy(out, cr_method_names[g->submode & 3U]); }
+        else if (idx == 1U) { fmt_u(out, g->p1); }
         else if (idx == 2U) {
             if (g->p2 == 0U) strcpy(out, "Pat");
             else if (g->p2 >= 100U) strcpy(out, "Full");
             else fmt_u_suf(out, g->p2, "%");
-            *pct = g->p2;
-        } else { fmt_u(out, g->p3 & 7U); *pct = (unsigned)(g->p3 & 7U) * 14U; }
+        } else { fmt_u(out, g->p3 & 7U); }
         break;
     case SEQ_GEN_GRAMMAR: {
         uint8_t slen = seq_gen_grammar_len(g);
@@ -876,57 +828,56 @@ SZ_NI void seq_gen_param_value(const seq_gen_cfg_t *g, uint8_t idx, char out[12]
         uint8_t slot = g->submode < slen ? g->submode : 0U;
         if (idx == 0U) {
             uint8_t op = seq_gen_grammar_op(g, slot);
-            strcpy(out, gram_op_short[op]); *pct = (unsigned)op * 100U / (SEQ_GRAM_OP_COUNT - 1U);
-        } else if (idx == 1U) { fmt_u(out, slen); *pct = (unsigned)(slen - 2U) * 100U / 6U; }
+            strcpy(out, gram_op_short[op]);
+        } else if (idx == 1U) { fmt_u(out, slen); }
         else if (idx == 2U) {
-            if (craw == 0U) { strcpy(out, "All"); *pct = 100U; }
-            else { fmt_u_suf(out, craw, " n"); *pct = (unsigned)(craw - 2U) * 100U / 15U; }
-        } else { fmt_s_suf(out, (int)g->p2 - 12, "st"); *pct = (unsigned)g->p2 * 100U / 24U; }
+            if (craw == 0U) { strcpy(out, "All"); }
+            else { fmt_u_suf(out, craw, " n"); }
+        } else { fmt_s_suf(out, (int)g->p2 - 12, "st"); }
         break;
     }
     case SEQ_GEN_SCHILLINGER:
         if (idx == 0U) {
             strcpy(out, g->submode ? "Hocket" : sch_filter_names[g->p4 & 3U]);
-            *pct = g->submode ? 100U : (unsigned)(g->p4 & 3U) * 25U;
         } else if (g->submode == 0U) {
-            if (idx == 1U) { fmt_u(out, g->p1); *pct = (unsigned)(g->p1 - 2U) * 10U; }
-            else if (idx == 2U) { fmt_u(out, g->p2); *pct = (unsigned)(g->p2 - 2U) * 10U; }
+            if (idx == 1U) { fmt_u(out, g->p1); }
+            else if (idx == 2U) { fmt_u(out, g->p2); }
             else if (g->p3 < 2U) { strcpy(out, "Off"); }
-            else { fmt_u(out, g->p3); *pct = (unsigned)g->p3 * 8U; }
+            else { fmt_u(out, g->p3); }
         } else {
-            if (idx == 1U) { out[0] = 'T'; fmt_u(out + 1, (unsigned)g->p1 + 1U); *pct = (unsigned)g->p1 * 100U / 15U; }
-            else if (idx == 2U) { strcpy(out, hock_rule_names[g->p2 & 3U]); *pct = (g->p2 & 3U) * 33U; }
-            else { uint8_t d = g->p3 ? g->p3 : 85U; fmt_u_suf(out, d, "%"); *pct = d; }
+            if (idx == 1U) { out[0] = 'T'; fmt_u(out + 1, (unsigned)g->p1 + 1U); }
+            else if (idx == 2U) { strcpy(out, hock_rule_names[g->p2 & 3U]); }
+            else { uint8_t d = g->p3 ? g->p3 : 85U; fmt_u_suf(out, d, "%"); }
         }
         break;
     case SEQ_GEN_TONNETZ:
-        if (idx == 0U) { static const char *const tv[3] = {"Gravity","Triad","NegAxis"}; strcpy(out, tv[g->submode % 3U]); *pct = g->submode * 50U; }
-        else if (idx == 1U) { fmt_u_suf(out, g->p1, "%"); *pct = g->p1; }
-        else if (idx == 2U) { fmt_s(out, (int)g->p4 - 2); *pct = (unsigned)g->p4 * 25U; }
-        else { fmt_u(out, g->seed ? g->seed : 1U); *pct = (unsigned)(g->seed % 100U); }
+        if (idx == 0U) { static const char *const tv[3] = {"Gravity","Triad","NegAxis"}; strcpy(out, tv[g->submode % 3U]); }
+        else if (idx == 1U) { fmt_u_suf(out, g->p1, "%"); }
+        else if (idx == 2U) { fmt_s(out, (int)g->p4 - 2); }
+        else { fmt_u(out, g->seed ? g->seed : 1U); }
         break;
     case SEQ_GEN_COUNTER:
-        if (idx == 0U) { strcpy(out, cnt_mode_names[g->submode & 3U]); *pct = (g->submode & 3U) * 33U; }
-        else if (idx == 1U) { out[0] = 'T'; fmt_u(out + 1, (unsigned)g->p1 + 1U); *pct = (unsigned)g->p1 * 100U / 15U; }
+        if (idx == 0U) { strcpy(out, cnt_mode_names[g->submode & 3U]); }
+        else if (idx == 1U) { out[0] = 'T'; fmt_u(out + 1, (unsigned)g->p1 + 1U); }
         else if (idx == 2U) {
-            if (g->submode == 3U) { fmt_u_suf(out, (unsigned)g->p2 + 1U, " st"); *pct = (unsigned)g->p2 * 14U; }
-            else { strcpy(out, cnt_voice_names[g->p2 & 3U]); *pct = (g->p2 & 3U) * 33U; }
-        } else { fmt_s(out, (int)g->p3 - 2); *pct = (unsigned)g->p3 * 25U; }
+            if (g->submode == 3U) { fmt_u_suf(out, (unsigned)g->p2 + 1U, " st"); }
+            else { strcpy(out, cnt_voice_names[g->p2 & 3U]); }
+        } else { fmt_s(out, (int)g->p3 - 2); }
         break;
     case SEQ_GEN_PROCESS:
-        if (idx == 0U) { strcpy(out, proc_mode_names[g->submode % 3U]); *pct = g->submode * 50U; }
+        if (idx == 0U) { strcpy(out, proc_mode_names[g->submode % 3U]); }
         else if (idx == 3U) {
-            if (g->submode == 0U) { fmt_u(out, g->seed ? g->seed : 1U); *pct = (unsigned)(g->seed % 100U); }
-            else { fmt_s(out, (int)g->p4 - 2); *pct = (unsigned)g->p4 * 25U; }
+            if (g->submode == 0U) { fmt_u(out, g->seed ? g->seed : 1U); }
+            else { fmt_s(out, (int)g->p4 - 2); }
         } else if (g->submode == 0U) {
-            if (idx == 1U) { fmt_u_suf(out, g->p1, "%"); *pct = g->p1; }
-            else { fmt_u_suf(out, g->p2, "%"); *pct = g->p2 * 2U; }
+            if (idx == 1U) { fmt_u_suf(out, g->p1, "%"); }
+            else { fmt_u_suf(out, g->p2, "%"); }
         } else if (g->submode == 1U) {
-            if (idx == 1U) { fmt_u(out, g->p1); *pct = (unsigned)(g->p1 - 4U) * 8U; }
-            else { fmt_u_suf(out, g->p2, "x"); *pct = (unsigned)(g->p2 - 1U) * 33U; }
+            if (idx == 1U) { fmt_u(out, g->p1); }
+            else { fmt_u_suf(out, g->p2, "x"); }
         } else {
-            if (idx == 1U) { fmt_u_suf(out, g->p1, "b"); *pct = (unsigned)g->p1 * 12U; }
-            else { fmt_u(out, g->p2); *pct = (unsigned)g->p2 * 6U; }
+            if (idx == 1U) { fmt_u_suf(out, g->p1, "b"); }
+            else { fmt_u(out, g->p2); }
         }
         break;
     default: break;
@@ -958,7 +909,6 @@ SZ_NI const char *seq_gen_link_rule_name(const seq_gen_cfg_t *g)
 
 static SZ_FN uint8_t nearest_triad_note(int ref_note, uint8_t voice_mode, uint8_t *alt_state)
 {
-    uint8_t pcs[3]; seq_tonnetz_triad_pcs(pcs);
     uint8_t up = (voice_mode == 0U || voice_mode == 2U) ? 1U : (voice_mode == 1U) ? 0U : (((*alt_state)++ & 1U) == 0U);
     uint8_t rank = (voice_mode == 2U) ? 2U : 1U;
     uint8_t found = 0;
@@ -966,7 +916,7 @@ static SZ_FN uint8_t nearest_triad_note(int ref_note, uint8_t voice_mode, uint8_
         int cand = up ? (ref_note + d) : (ref_note - d);
         if (cand < 24 || cand > 108) continue;
         uint8_t pc = (uint8_t)(cand % 12);
-        if (pc == pcs[0] || pc == pcs[1] || pc == pcs[2]) {
+        if (seq.harmony.mask & (1U << pc)) {
             if (++found == rank) return (uint8_t)cand;
         }
     }
@@ -1221,7 +1171,7 @@ static SZ_FN void eval_engine_internal(uint8_t track, const seq_pattern_t *p, se
             /* Direct Tonnetz Triad Chords */
             int r_oct = ((int)base_n / 12) * 12 + (int)pcs[0] + oct_shift;
             note = (uint8_t)clamp_i(r_oct, 24, 96);
-            out->chord_inv = seq.tonnetz.is_minor ? 2U : 1U;
+            out->chord_inv = seq_chord_pack(seq.harmony.shape, 0);
         } else if (g->submode == 2U) {
             /* Negative Harmony Axis Gravity */
             int kr = (int)seq.global_root;
@@ -1401,13 +1351,7 @@ static SZ_FN void simulate_bake_steps(uint8_t track, uint8_t steps,
 {
     seq_pattern_t *p = seq_track_pat(track);
     seq_gen_rt_t sim_rt;
-    memset(&sim_rt, 0, sizeof sim_rt);
-    for (uint8_t i = 0; i < 8U; ++i) {
-        sim_rt.cr_order[i] = i;
-        for (uint8_t r = 0; r < 6U; ++r) sim_rt.cr_history[r][i] = i;
-        sim_rt.canon_hist[i] = 60U;
-    }
-    sim_rt.last_src_note = -1;
+    init_runtime(&sim_rt);
 
     int8_t src_t = seq_gen_linked_source(&p->gen);
     const seq_pattern_t *sp = (src_t >= 0 && src_t < SEQ_TRACKS) ? seq_track_pat((uint8_t)src_t) : NULL;
@@ -1422,8 +1366,8 @@ static SZ_FN void simulate_bake_steps(uint8_t track, uint8_t steps,
             pat_ev_t ev;
             read_pat_step(p, ts % tlen, &ev);
             out_fire[s] = (p->trig[ts % tlen].flags & SEQ_TRIG_ACTIVE) ? 1U : 0U;
-            out_note[s] = apply_oct(ev.note, ev.oct);
-            out_vel[s]  = ev.vel;
+            if (out_note) out_note[s] = apply_oct(ev.note, ev.oct);
+            if (out_vel) out_vel[s] = ev.vel;
             if (out_chord) out_chord[s] = ev.chord_inv;
             if (out_gate)  out_gate[s]  = ev.gate ? ev.gate : 16U;
         } else {
@@ -1434,7 +1378,9 @@ static SZ_FN void simulate_bake_steps(uint8_t track, uint8_t steps,
             }
             seq_gen_out_t go;
             eval_engine_internal(track, p, &sim_rt, ts % lane_len(p, SEQ_LANE_TRIG), step_ticks, sf, sn, 0U, &go);
-            out_fire[s] = go.fire; out_note[s] = go.note; out_vel[s] = go.vel;
+            out_fire[s] = go.fire;
+            if (out_note) out_note[s] = go.note;
+            if (out_vel) out_vel[s] = go.vel;
             if (out_chord) out_chord[s] = go.chord_inv;
             if (out_gate)  out_gate[s]  = go.gate_ticks;
         }
@@ -1509,20 +1455,9 @@ SZ_NI void seq_gen_eval_vis(uint8_t track, uint8_t steps, uint8_t out_vis[SEQ_MA
                 out_vis[s] |= SEQ_VIS_PLAY_TRIG;
         }
     } else {
-        uint8_t f[SEQ_MAX_STEPS], n[SEQ_MAX_STEPS], v[SEQ_MAX_STEPS];
-        simulate_bake_steps(track, steps, f, n, v, NULL, NULL);
-        for (uint8_t s = 0; s < steps; ++s) if (f[s]) out_vis[s] |= SEQ_VIS_PLAY_TRIG;
-    }
-
-    if (!p->fx_bypass) {
-        for (uint8_t f = 0; f < SEQ_FX_SLOTS; ++f) {
-            const seq_fx_slot_t *fx = &p->fx[f];
-            if (fx->type != SEQ_FX_MASK) continue;
-            uint8_t mst = fx->p2 >= 2U ? fx->p2 : 8U, mpu = fx->p1 <= mst ? fx->p1 : mst;
-            for (uint8_t s = 0; s < steps; ++s)
-                if (!seq_gen_euclid_hit((uint8_t)(s % mst), mpu, mst, fx->p3))
-                    out_vis[s] &= (uint8_t)~SEQ_VIS_PLAY_TRIG;
-        }
+        /* fire is already 0/1, the low bit of the preview mask. */
+        _Static_assert(SEQ_VIS_PLAY_TRIG == 1, "preview fire bit");
+        simulate_bake_steps(track, steps, out_vis, NULL, NULL, NULL, NULL);
     }
 
     uint8_t lim = (g->engine == SEQ_GEN_CHANGE_RING) ? (uint8_t)clamp_i(g->p1, 4, 8)

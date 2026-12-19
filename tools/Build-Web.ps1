@@ -83,13 +83,19 @@ function Build-Simulator {
     foreach ($name in $names) { if ($name.EndsWith('.c') -and !$name.StartsWith('sdk/')) { $options += Join-Path $root $name } }
     $options += @('-Wl,--strip-all','-Wl,-z,stack-size=131072','-Wl,--initial-memory=4194304','-Wl,--max-memory=33554432','-o',$wasm)
     Write-Host 'Compile the browser application'
+    # Hardware release builds select PI32-specific size optimization through
+    # the clang driver. Use only the declared WASI flags here.
+    $oldClangOverride = $env:CCC_OVERRIDE_OPTIONS
     try {
+        $env:CCC_OVERRIDE_OPTIONS = $null
         Run $compiler $options
         $record = @{schema=2;source_sha256=$sourceHash;toolchain_stamp=$toolStamp;wasm_sha256=(Hash $wasm)} | ConvertTo-Json
         [IO.File]::WriteAllText($metadata,$record,(New-Object Text.UTF8Encoding $false))
     } catch {
         foreach ($file in @($wasm,$metadata)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
         throw
+    } finally {
+        $env:CCC_OVERRIDE_OPTIONS = $oldClangOverride
     }
     [pscustomobject]@{file=$wasm; source_sha256=$sourceHash; cache_hit=$false}
 }
@@ -120,7 +126,7 @@ if ($PackageJson) {
 $compiled = Build-Simulator
 $wasm = [IO.File]::ReadAllBytes($compiled.file)
 $simulation = [ordered]@{schema=1;release_version=$releaseVersion;sha256=(Hash $compiled.file);source_sha256=$compiled.source_sha256;
-    sample_bank='synthesized-demo';data=[Convert]::ToBase64String($wasm)} | ConvertTo-Json -Compress
+    sample_bank='none';data=[Convert]::ToBase64String($wasm)} | ConvertTo-Json -Compress
 $web = [IO.File]::ReadAllText((Join-Path $root 'sdk/Update.html.in'))
 if ($LocalPreview) {
     $web = [regex]::Replace($web, '<a\b[^>]*href="/\*FM1_SOURCE_URL\*/"[^>]*>(.*?)</a>', '<span>$1 (local preview)</span>')
@@ -134,10 +140,10 @@ $replacements = @{
     '/*FM1_SIM_SCRIPT*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/Simulator.js'))
     '/*FM1_SAMPLE_SCRIPT*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/Samples.js'))
 }
-# Apply SEQ-1 v0.3.1 branding, WebMIDI Out, Projects & Patterns (.seq1/.seq1bank),
+# Apply SEQ-1 branding, WebMIDI Out, Projects & Patterns (.seq1/.seq1bank),
 # localized Windows OTA fix, and SEQ-1 Manual in-memory (keeps sdk/ 100% untouched).
 . (Join-Path $PSScriptRoot 'Seq1-Brand.ps1')
-$web = Apply-Seq1Branding -Web $web -Replacements $replacements -IsPackage:([bool]$PackageJson) -Version 'v0.3.1'
+$web = Apply-Seq1Branding -Web $web -Replacements $replacements -IsPackage:([bool]$PackageJson)
 foreach ($file in @('THIRD_PARTY.md','GPL-LINKING-EXCEPTION.md','LICENSE')) {
     $notice = [IO.File]::ReadAllText((Join-Path $root $file))
     if ($file -ceq 'THIRD_PARTY.md' -and !$notice.StartsWith('# Third-party notices')) { throw 'Use the public distribution notices.' }

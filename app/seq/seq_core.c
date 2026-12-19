@@ -1,13 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception */
 /* SEQ-1 Core Polymetric Sequencer & MIDI Engine (Control Task). */
-#include "seq_core.h"
+#include "seq_cond.h"
 #include "seq_audio.h"
 #include "seq_fx.h"
 #include "seq_gen.h"
 #include "seq_store.h"
 #include <string.h>
 
+#define SZ_FN __attribute__((noinline, minsize))
+
 seq_state_t seq;
+const uint8_t seq_art_flags[4] = { 0, SEQ_TRIG_TIE, SEQ_TRIG_LEGATO, SEQ_TRIG_SLIDE };
+
+/* Control-task time also advances during stopped audition. */
+static uint16_t event_tick, boundaries, attacks, waiting, gaps;
+static uint16_t slide_channels[2];
+static uint8_t overlap[SEQ_TRACKS];
 
 static uint32_t tap_last_ms = 0;
 static uint32_t tap_intervals[3];
@@ -42,11 +50,11 @@ static const char *const clk_src_names[SEQ_CLK_SRC_COUNT] = {
 };
 
 static const char *const gen_names[SEQ_GEN_COUNT] = {
-    "Off", "Bells", "Grammar", "Interf.", "Tonnetz", "Counter", "Process", "Euclid"
+    "Off", "Bells", "Grammar", "Interf.", "Gravity", "Counter", "Process", "Euclid"
 };
 
-static const char *const energy_curve_names[5] = {
-    "Manual", "Build", "Wave", "Climax", "Drift"
+static const char *const energy_curve_names[SEQ_CURVES] = {
+    "Manual", "Build", "Wave", "Climax", "Drift", "Arch", "Drop"
 };
 
 static const char *const groove_names[8] = {
@@ -74,7 +82,7 @@ static const int8_t groove_tbl[8][8] = {
 };
 
 typedef struct {
-    const char *name;
+    char name[8];
     uint8_t     count;
     uint8_t     offsets[5];
 } chord_def_t;
@@ -83,8 +91,8 @@ static const chord_def_t chord_tbl[SEQ_CHORD_COUNT] = {
     {"Single", 1, {0, 0, 0, 0, 0}},
     {"Fifth",  2, {0, 7, 0, 0, 0}},
     {"Octave", 2, {0, 12, 0, 0, 0}},
-    {"Major",  3, {0, 4, 7, 0, 0}},
-    {"Minor",  3, {0, 3, 7, 0, 0}},
+    [SEQ_CHORD_MAJOR] = {"Major",  3, {0, 4, 7, 0, 0}},
+    [SEQ_CHORD_MINOR] = {"Minor",  3, {0, 3, 7, 0, 0}},
     {"Sus2",   3, {0, 2, 7, 0, 0}},
     {"Sus4",   3, {0, 5, 7, 0, 0}},
     {"Maj7",   4, {0, 4, 7, 11, 0}},
@@ -95,8 +103,36 @@ static const chord_def_t chord_tbl[SEQ_CHORD_COUNT] = {
     {"Add9",   4, {0, 4, 7, 14, 0}},
     {"Maj9",   5, {0, 4, 7, 11, 14}},
     {"Min9",   5, {0, 3, 7, 10, 14}},
-    {"Quartal",4, {0, 5, 10, 15, 0}}
+    {"Quartal",4, {0, 5, 10, 15, 0}},
+    {"Dim",    3, {0, 3, 6, 0, 0}},
+    {"Aug",    3, {0, 4, 8, 0, 0}},
+    {"mAdd9",  4, {0, 3, 7, 14, 0}},
+    /* Complete the set of exact voicings produced by Diatonic. These
+     * extra shapes fit a step but not the root + shape byte in Chords. */
+    [SEQ_SLOT_SHAPES] = {"Dom9", 5, {0, 4, 7, 10, 14}},
+    {"7b9",    5, {0, 4, 7, 10, 13}},
+    {"M7#9",   5, {0, 4, 7, 11, 15}},
+    {"m7b9",   5, {0, 3, 7, 10, 13}},
+    {"mMaj7",  4, {0, 3, 7, 11}},
+    {"mMaj9",  5, {0, 3, 7, 11, 14}},
+    {"m9b5",   5, {0, 3, 6, 10, 14}},
+    {"m7b5b9", 5, {0, 3, 6, 10, 13}},
+    {"Dim7b9", 5, {0, 3, 6, 9, 13}},
+    {"M7#5",   4, {0, 4, 8, 11}},
+    {"M9#5",   5, {0, 4, 8, 11, 14}},
+    {"Sus4b5", 3, {0, 5, 6}},
+    {"Sus4#5", 3, {0, 5, 8}}
 };
+
+SZ_FN uint8_t seq_chord_match(const seq_harmony_chord_t *h)
+{
+    for (unsigned q = 0; q < SEQ_CHORD_COUNT; ++q) {
+        const chord_def_t *cd = &chord_tbl[q];
+        if (cd->count == h->count && !memcmp(cd->offsets, h->intervals, h->count))
+            return q;
+    }
+    return 0;
+}
 
 typedef struct {
     const char *name;
@@ -122,20 +158,33 @@ static const char *const note_names_12[12] = {
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
 };
 
-#define SZ_FN __attribute__((minsize))
 #define SZ_NI __attribute__((noinline, minsize))
+
+SZ_NI seq_pattern_t *seq_track_pat(uint8_t track)
+{
+    if (track >= SEQ_TRACKS) track = 0;
+    uint8_t p = seq.tracks[track].active_pat;
+    if (p >= SEQ_PATTERNS) p = 0;
+    return &seq.tracks[track].pat[p];
+}
 
 SZ_FN uint16_t    seq_div_ticks(uint8_t d)     { return div_ticks_tbl[d < SEQ_DIV_COUNT ? d : SEQ_DIV_1X]; }
 SZ_FN const char *seq_div_name(uint8_t d)      { return div_names[d < SEQ_DIV_COUNT ? d : SEQ_DIV_1X]; }
 SZ_FN const char *seq_dir_name(uint8_t d)      { return dir_names[d < SEQ_DIR_COUNT ? d : 0]; }
 SZ_FN const char *seq_lane_name(uint8_t l)     { return lane_names[l < SEQ_LANE_COUNT ? l : 0]; }
 SZ_FN const char *seq_chord_name(uint8_t c)    { return chord_tbl[c < SEQ_CHORD_COUNT ? c : 0].name; }
+SZ_FN uint16_t seq_scale_mask(uint8_t s) { return scale_tbl[s < SEQ_SCALE_COUNT ? s : 0].mask; }
+SZ_FN int seq_groove_offset(unsigned step)
+{
+    return groove_tbl[seq.groove.template_id & 7U][step & 7U] * (int)seq.groove.amount / 100;
+}
+
 SZ_FN const char *seq_scale_name(uint8_t s)    { return scale_tbl[s < SEQ_SCALE_COUNT ? s : 0].name; }
 SZ_FN const char *seq_dac_mode_name(uint8_t m) { return dac_mode_names[m < SEQ_DAC_MODE_COUNT ? m : 0]; }
 SZ_FN const char *seq_pot_mode_name(uint8_t m) { return pot_mode_names[m < SEQ_POT_MODE_COUNT ? m : 0]; }
 SZ_FN const char *seq_clk_src_name(uint8_t s)  { return clk_src_names[s < SEQ_CLK_SRC_COUNT ? s : 0]; }
 SZ_FN const char *seq_gen_name(uint8_t g)          { return gen_names[g < SEQ_GEN_COUNT ? g : 0]; }
-SZ_FN const char *seq_energy_curve_name(uint8_t c) { return energy_curve_names[c < 5U ? c : 0]; }
+SZ_FN const char *seq_energy_curve_name(uint8_t c) { return energy_curve_names[c < SEQ_CURVES ? c : 0]; }
 SZ_FN const char *seq_groove_name(uint8_t g)       { return groove_names[g < 8U ? g : 0]; }
 SZ_FN const char *seq_mod_src_name(uint8_t s)      { return mod_src_names[s < SEQ_MSRC_COUNT ? s : 0]; }
 SZ_FN const char *seq_mod_dst_name(uint8_t d)      { return mod_dst_names[d < SEQ_MDST_COUNT ? d : 0]; }
@@ -200,9 +249,10 @@ SZ_NI uint8_t seq_quantize_note(uint8_t note, uint8_t root, uint8_t scale_idx)
     return note;
 }
 
-SZ_NI uint8_t seq_chord_notes(uint8_t root_note, uint8_t chord_inv, uint8_t out_notes[6])
+SZ_NI uint8_t seq_chord_notes(uint8_t root_note, uint8_t chord_inv, uint8_t out_notes[5])
 {
-    uint8_t cid = chord_inv & 15U;
+    uint8_t cid = seq_chord_id(chord_inv);
+    if (cid >= SEQ_CHORD_COUNT) cid = 0;
     uint8_t inv = (chord_inv >> 4) & 3U;
     const chord_def_t *cd = &chord_tbl[cid];
     uint8_t count = cd->count;
@@ -234,16 +284,23 @@ static SZ_FN void midi_tx_ports(uint8_t ports, const uint8_t *msg, size_t len)
     }
 }
 
-static SZ_FN void send_note_off_raw(uint8_t track, uint8_t ch, uint8_t note, uint8_t ports, uint8_t audition)
+static SZ_FN void release_voice(seq_active_note_t *n)
 {
-    uint8_t msg[3] = {(uint8_t)(0x80U | (ch & 15U)), note & 127U, 0};
-    midi_tx_ports(ports, msg, 3U);
-    if (audition) seq_audio_note_off(track, note);
+    uint8_t msg[3] = {(uint8_t)(0x80U | (n->ch & 15U)), n->note & 127U, 0};
+    midi_tx_ports(n->ports, msg, 3U);
+    if (n->audition) seq_audio_note_off(n->track, n->note);
+    n->active = 0;
 }
 
-static SZ_FN void send_note_on_managed(uint8_t track, uint8_t ch, uint8_t note, uint8_t vel,
-                                 uint8_t ports, uint8_t audition, uint16_t gate_ticks, uint8_t tie)
+enum { VOICE_TAIL, VOICE_PRIMARY, VOICE_ATTACK, VOICE_SHARED, VOICE_SLIDE_RELEASE };
+/* Runtime-only bit in active_note.link. Never copied to pattern flags. */
+enum { LINK_HOLD = 1U << 3 };
+
+static SZ_FN uint8_t send_note_on_managed(uint8_t track, uint8_t note, uint8_t vel,
+                                 uint16_t gate_ticks, uint8_t flags, uint16_t owner)
 {
+    const seq_track_t *tr = &seq.tracks[track];
+    uint8_t ch = tr->channel, ports = tr->out_ports & 3U, audition = (tr->out_ports >> 2) & 1U;
     if (note > 127U) note = 127U;
     if (vel < 1U) vel = 1U;
     if (vel > 127U) vel = 127U;
@@ -251,11 +308,25 @@ static SZ_FN void send_note_on_managed(uint8_t track, uint8_t ch, uint8_t note, 
     /* Check if already sounding on this track/ch/note. */
     int existing = -1;
     int free_slot = -1;
+    int shared = -1;
+    seq_active_note_t *source = NULL;
     for (int i = 0; i < SEQ_MAX_ACTIVE_NOTES; ++i) {
         if (seq.active_notes[i].active) {
-            if (seq.active_notes[i].track == track &&
-                seq.active_notes[i].ch == ch &&
-                seq.active_notes[i].note == note) {
+            seq_active_note_t *n = &seq.active_notes[i];
+            /* Rehit ends the old chord before the attack even on mono MIDI
+             * receivers. Fresh voices carry ACTIVE until the tick commits. */
+            if (n->link == LINK_HOLD && n->track == track && (flags & SEQ_TRIG_ACTIVE)) {
+                release_voice(n);
+                if (free_slot < 0) free_slot = i;
+                continue;
+            }
+            if (n->track == track && (n->link & SEQ_TRIG_LINK) && !(n->link & SEQ_TRIG_ACTIVE) && !source) source = n;
+            if (n->track == track && n->ch == ch && n->note == note) {
+                if (owner && n->owner) {
+                    if (owner == n->owner) return 0;
+                    shared = i;
+                    continue;
+                }
                 existing = i;
                 break;
             }
@@ -264,29 +335,73 @@ static SZ_FN void send_note_on_managed(uint8_t track, uint8_t ch, uint8_t note, 
         }
     }
 
-    if (existing >= 0) {
-        if (tie) {
-            /* Legato tie: simply extend remaining gate without retrigger. */
-            seq.active_notes[existing].rem_ticks = gate_ticks;
-            return;
+    /* A second physical key can share an existing pitch. Only one slot
+     * drives MIDI and audition until the final owner releases it. */
+    if (shared >= 0) {
+        if (free_slot < 0) return 0;
+        seq.active_notes[free_slot] = seq.active_notes[shared];
+        seq.active_notes[free_slot].owner = owner;
+        seq.active_notes[free_slot].priority = VOICE_SHARED;
+        return 1;
+    }
+    uint8_t priority = (flags & SEQ_TRIG_ACTIVE) || owner ? VOICE_ATTACK : VOICE_TAIL;
+    uint8_t link = flags & SEQ_TRIG_ART;
+    uint8_t first_attack = (flags & SEQ_TRIG_ACTIVE) && !(attacks & (1U << track));
+    if (link) {
+        /* Fresh links survive this tick. Bound a stalled external StepClk source. */
+        link |= SEQ_TRIG_ACTIVE | (flags & SEQ_EVENT_SHORT);
+        gate_ticks = 8U * SEQ_PPQN;
+    } else if ((flags & (SEQ_TRIG_ACTIVE | SEQ_EVENT_SHORT)) == SEQ_TRIG_ACTIVE) {
+        const seq_fx_slot_t *hold = seq_fx_hold(track);
+        if (hold) {
+            link = SEQ_TRIG_ACTIVE | LINK_HOLD | seq_art_flags[hold->p3 & 3U];
+            gate_ticks = (hold->p2 >= 1 && hold->p2 <= 16 ? hold->p2 : 4U) * SEQ_PPQN;
         }
-        send_note_off_raw(track, ch, note, seq.active_notes[existing].ports,
-                          seq.active_notes[existing].audition);
-        seq.active_notes[existing].active = 0;
+    }
+    if (first_attack) {
+        attacks |= 1U << track;
+        /* Give BLE receivers a clear overlap, shorter than the new gate. */
+        overlap[track] = gate_ticks > 3U ? 3U : 1U;
+    }
+    if (existing >= 0) {
+        seq_active_note_t *held = &seq.active_notes[existing];
+        /* Keep held keys and simultaneous primary attacks out of the FX retrigger path. */
+        if (gate_ticks && !held->rem_ticks) return 0;
+        if (priority == VOICE_TAIL && (held->link || held->priority == VOICE_ATTACK)) return 0;
+        if ((flags & SEQ_TRIG_TIE) || ((held->link & SEQ_TRIG_ART) && (flags & SEQ_TRIG_ACTIVE))) {
+            held->rem_ticks = gate_ticks;
+            held->link = link;
+            held->priority = priority;
+            return 1;
+        }
+        release_voice(held);
         free_slot = existing;
     }
 
     if (free_slot < 0) {
-        /* Steal oldest active slot cleanly. */
-        free_slot = 0;
-        seq_active_note_t *old = &seq.active_notes[0];
-        send_note_off_raw(old->track, old->ch, old->note, old->ports, old->audition);
-        old->active = 0;
+        /* Secondary FX cannot evict a sounding voice. For a new attack,
+         * release a tail first, then the primary nearest its natural end. */
+        if (priority == VOICE_TAIL) return 0;
+        unsigned shortest = UINT16_MAX;
+        for (int i = 0; i < SEQ_MAX_ACTIVE_NOTES; ++i) {
+            const seq_active_note_t *n = &seq.active_notes[i];
+            if (n->priority == VOICE_TAIL) { free_slot = i; break; }
+            if (n->rem_ticks && !n->link && n->priority != VOICE_ATTACK && n->rem_ticks < shortest) {
+                free_slot = i;
+                shortest = n->rem_ticks;
+            }
+        }
+        if (free_slot < 0) return 0;
+        release_voice(&seq.active_notes[free_slot]);
     }
 
     uint8_t msg[3] = {(uint8_t)(0x90U | (ch & 15U)), note, vel};
     midi_tx_ports(ports, msg, 3U);
-    if (audition) seq_audio_note_on(track, note, vel);
+    if (audition) {
+        if (source && first_attack)
+            seq_audio_link_note(track, note, vel, source->note, source->link & SEQ_TRIG_SLIDE);
+        else seq_audio_note_on(track, note, vel);
+    }
 
     seq_active_note_t *slot = &seq.active_notes[free_slot];
     slot->active = 1U;
@@ -295,30 +410,130 @@ static SZ_FN void send_note_on_managed(uint8_t track, uint8_t ch, uint8_t note, 
     slot->note = note;
     slot->ports = ports;
     slot->audition = audition;
+    slot->link = link;
+    slot->priority = priority;
     slot->rem_ticks = gate_ticks;
+    slot->owner = owner;
+    return 1;
 }
 
-static SZ_FN void release_track_notes(uint8_t track)
+/* A single trigger must not hold itself forever across the loop. Count
+ * actual steps in the Trig lane, independent of Pitch length or direction. */
+static SZ_FN uint8_t has_link_target(uint8_t track)
 {
-    for (int i = 0; i < SEQ_MAX_ACTIVE_NOTES; ++i) {
+    unsigned hits = 0;
+    if (seq.freeze_len && seq.freeze_track == track && seq.freeze_mode == FREEZE_PHRASE) {
+        const seq_track_t *tr = &seq.tracks[track];
+        for (unsigned i = 0; i < seq.freeze_len; ++i)
+            if (tr->phrase[(tr->phrase_pos + 7 - i) & 7].vel && ++hits == 2U) return 1U;
+        return 0;
+    }
+    const seq_pattern_t *p = seq_track_pat(track);
+    for (unsigned i = 0; i < p->lanes[SEQ_LANE_TRIG].length && i < SEQ_MAX_STEPS; ++i)
+        if ((p->trig[i].flags & SEQ_TRIG_ACTIVE) && ++hits == 2U) return 1U;
+    return 0;
+}
+
+/* Commit transitions after all simultaneous voices have arrived. Send CC65
+ * once per physical port/channel, even when several tracks share a route. */
+static SZ_FN void finish_links(uint16_t release_holds)
+{
+    uint16_t slide[2] = {0, 0};
+    uint16_t close = attacks | (boundaries & ~waiting);
+    for (unsigned i = 0; i < SEQ_MAX_ACTIVE_NOTES; ++i) {
         seq_active_note_t *n = &seq.active_notes[i];
-        if (n->active && n->track == track) {
-            send_note_off_raw(n->track, n->ch, n->note, n->ports, n->audition);
-            n->active = 0;
+        if (!n->active || (!n->link && n->priority != VOICE_SLIDE_RELEASE)) continue;
+        unsigned bit = 1U << n->track;
+        /* Hold ignores empty and probability-skipped steps. Its deadline
+         * is absolute, even if the lane keeps advancing without an attack. */
+        uint8_t hold = n->link & LINK_HOLD;
+        unsigned end = (hold ? attacks | release_holds : close) & bit;
+        if (n->link && !(n->link & SEQ_TRIG_ACTIVE) && end) {
+            if (!hold && (gaps & ~attacks & bit) && !(n->link & SEQ_EVENT_SHORT) && has_link_target(n->track)) {
+                /* Empty steps extend a link. Refresh the watchdog only as
+                 * the lane advances, so a stopped StepClk still times out. */
+                n->rem_ticks = 8U * SEQ_PPQN;
+            } else if ((attacks & bit) && (n->link & SEQ_TRIG_LINK)) {
+                /* Keep CC65 high through the transition, until the old Note-Off. */
+                if (n->link & SEQ_TRIG_SLIDE) n->priority = VOICE_SLIDE_RELEASE;
+                n->rem_ticks = overlap[n->track];
+                n->link = 0;
+            } else {
+                release_voice(n);
+                continue;
+            }
+        }
+        n->link &= ~SEQ_TRIG_ACTIVE;
+        if ((n->link & SEQ_TRIG_SLIDE) || n->priority == VOICE_SLIDE_RELEASE) {
+            for (unsigned p = 0; p < 2; ++p)
+                if (n->ports & (1U << p)) slide[p] |= 1U << n->ch;
         }
     }
+    for (unsigned p = 0; p < 2; ++p) {
+        unsigned diff = slide_channels[p] ^ slide[p];
+        for (unsigned ch = 0; diff; ++ch, diff >>= 1) {
+            if (diff & 1U) {
+                uint8_t msg[3] = { (uint8_t)(0xB0U | ch), 65U, (slide[p] & (1U << ch)) ? 127U : 0U };
+                if (msg[2]) {
+                    uint8_t time[3] = { msg[0], 5U, 48U };
+                    midi_tx_ports(1U << p, time, 3U);
+                }
+                midi_tx_ports(1U << p, msg, 3U);
+            }
+        }
+        slide_channels[p] = slide[p];
+    }
+    boundaries = attacks = waiting = gaps = 0;
+}
+
+/* Handle a disabled Hold even when waiting for external clock. Recheck
+ * the chain on edits, not once per voice on every clock tick. */
+SZ_FN void seq_core_fx_changed(uint8_t track)
+{
+    if (seq.playing && !seq_fx_hold(track)) finish_links(1U << track);
+}
+
+/* Retire a whole scene in one pass. Keep live keyboard notes until key-up
+ * unless the MIDI route itself changes or transport stops. */
+static SZ_FN void cancel_events(uint16_t mask, uint8_t include_live)
+{
+    if (!mask) return;
+    if (mask & (1U << seq.freeze_track)) seq.freeze_len = 0;
+    for (unsigned t = 0; t < SEQ_TRACKS; ++t)
+        if (mask & (1U << t)) seq.tracks[t].tbl_rt.active = 0;
+    for (unsigned i = 0; i < SEQ_MAX_PENDING; ++i) {
+        seq_pending_trig_t *pt = &seq.pending_trigs[i];
+        if (pt->active && (mask & (1U << pt->track))) pt->active = 0;
+    }
+    for (unsigned i = 0; i < SEQ_MAX_ACTIVE_NOTES; ++i) {
+        seq_active_note_t *n = &seq.active_notes[i];
+        if (n->active && (include_live || n->rem_ticks) && (mask & (1U << n->track))) {
+            if (n->priority == VOICE_SHARED) n->active = 0;
+            else release_voice(n);
+        }
+    }
+    finish_links(0);
+}
+
+SZ_FN void seq_core_end_freeze(void)
+{
+    /* A tap released before the next step leaves the live voices alone. */
+    if (seq.freeze_len && seq.freeze_mode == FREEZE_PHRASE)
+        cancel_events(1U << seq.freeze_track, 0);
+    seq.freeze_len = 0;
+}
+
+SZ_FN void seq_core_cancel_launches(void)
+{
+    seq.queued_scene = 255U;
+    for (unsigned t = 0; t < SEQ_TRACKS; ++t) seq.tracks[t].queued_pat = 255U;
 }
 
 static SZ_FN void release_all_notes(uint8_t send_cc123)
 {
-    for (int i = 0; i < SEQ_MAX_ACTIVE_NOTES; ++i) {
-        seq_active_note_t *n = &seq.active_notes[i];
-        if (n->active) {
-            send_note_off_raw(n->track, n->ch, n->note, n->ports, n->audition);
-            n->active = 0;
-        }
-    }
-    memset(seq.pending_trigs, 0, sizeof seq.pending_trigs);
+    seq_core_cancel_launches();
+    cancel_events(UINT16_MAX, 1);
+    seq_audio_preview_clock(0);
     if (send_cc123) {
         for (uint8_t ch = 0; ch < 16U; ++ch) {
             uint8_t msg[3] = {(uint8_t)(0xB0U | ch), 123U, 0};
@@ -362,15 +577,25 @@ static SZ_FN void init_empty_pattern(seq_pattern_t *p, uint8_t default_note)
     }
 }
 
+static SZ_FN void reset_pattern_state(uint8_t t)
+{
+    seq_track_t *tr = &seq.tracks[t];
+    tr->accum_pitch = 0;
+    tr->accum_vel = 0;
+    tr->loop_count = 0;
+    tr->history_pos = tr->history_size = tr->jump_phase = 0;
+    tr->phrase_pos = tr->phrase_size = 0;
+    tr->last_step_fired = tr->voice_lead_center = tr->strum_alt = 0;
+    tr->phase_offset_ticks = 0;
+    tr->tbl_rt.active = 0;
+    seq_gen_reset_rt(t);
+}
+
 static SZ_FN void reset_track_runtime(uint8_t t)
 {
     seq_track_t *tr = &seq.tracks[t];
     seq_pattern_t *p = seq_track_pat(t);
-    tr->accum_pitch = 0;
-    tr->accum_vel = 0;
-    tr->loop_count = 0;
-    tr->phase_offset_ticks = 0;
-    tr->tbl_rt.active = 0;
+    reset_pattern_state(t);
     for (uint8_t l = 0; l < SEQ_LANE_COUNT; ++l) {
         seq_lane_hdr_t *h = &p->lanes[l];
         uint8_t len = h->length ? h->length : 1U;
@@ -380,7 +605,6 @@ static SZ_FN void reset_track_runtime(uint8_t t)
         tr->rt[l].step_ticks = seq_div_ticks(h->div);
         tr->rt[l].started = 0;
     }
-    seq_gen_reset_rt(t);
 }
 
 SZ_FN void seq_core_reset_accum(uint8_t track)
@@ -437,24 +661,6 @@ SZ_FN void seq_core_init(void)
     seq_core_sync_audio_cfg();
 }
 
-/* SZ_FN already defined above */
-
-static SZ_FN void demo_fill_hits(seq_pattern_t *p, uint16_t mask, const uint8_t *notes,
-                                 uint8_t nlen, uint8_t gate, uint8_t div)
-{
-    p->lanes[SEQ_LANE_TRIG].length = 16;
-    p->lanes[SEQ_LANE_TRIG].div = div;
-    p->lanes[SEQ_LANE_PITCH].length = nlen;
-    p->lanes[SEQ_LANE_PITCH].div = div;
-    for (uint8_t i = 0; i < 16U; ++i) {
-        if (mask & (1U << i)) {
-            p->trig[i].flags = SEQ_TRIG_ACTIVE;
-            p->trig[i].gate = gate;
-        }
-    }
-    for (uint8_t i = 0; i < nlen; ++i) p->pitch[i].note = notes[i];
-}
-
 SZ_FN void seq_core_init_blank(void)
 {
     seq_core_stop();
@@ -462,13 +668,13 @@ SZ_FN void seq_core_init_blank(void)
     seq.bpm_x10 = 1200U;
     seq.swing = 50U;
     seq.global_root = 0U;   /* C */
-    seq.global_scale = 1U;  /* Minor */
+    seq.global_scale = 1U;  /* Major */
     seq.live_transpose = 0;
     seq.punch_mask = 0;
     seq.punch_latch = 0;
 
     seq_tonnetz_init();
-    seq.tonnetz.prog_rate = 0U; /* Off */
+    seq_cond_init();
 
     seq.energy.level = 100U;
     seq.energy.live_level = 100U;
@@ -498,7 +704,6 @@ SZ_FN void seq_core_init_blank(void)
     for (uint8_t t = 0; t < SEQ_TRACKS; ++t) {
         seq_track_t *tr = &seq.tracks[t];
         tr->active_pat = 0;
-        tr->queued_pat = 255U;
         tr->muted = 0;
         tr->solo = 0;
         tr->scale_lock = 0;
@@ -511,184 +716,45 @@ SZ_FN void seq_core_init_blank(void)
     seq_core_sync_audio_cfg();
 }
 
-typedef struct {
-    uint8_t        trk, pat, nlen, gate, div;
-    uint16_t       mask;
-    const uint8_t *notes;
-} demo_pat_t;
-
-SZ_FN void seq_core_load_demo(void)
+static SZ_FN void invalidate_ccs(uint8_t track)
 {
-    seq_core_init_blank();
-
-    seq.bpm_x10 = 1180U;
-    seq.swing = 53U;
-    seq.global_root = 2U;  /* D */
-    seq.global_scale = 2U; /* Dorian */
-
-    /* Global Conductors: Tonnetz 1 Bar, Energy Drift (85%), Groove MPC58 + 8 Bar Master Reset! */
-    seq_tonnetz_init();
-    seq.tonnetz.prog_rate = 1U;
-    seq.energy.level = 85U; seq.energy.live_level = 85U; seq.energy.curve = 4U; seq.energy.bars = 1U;
-    seq.groove.template_id = 1U; seq.groove.amount = 55U; seq.groove.reset_bars = 2U;
-
-    /* Flat note pool + 8-byte compact descriptors for all 13 Demo patterns. */
-    static const uint8_t dnotes[] = {
-        38,38,41,38, 45,43,38,36, 38,41,45,48,
-        50,55,53,57, 50,48,55,
-        62,65,69,72, 69,67,65,74, 72,
-        36,48,48,48, 42,48,48,48, 36,48,36,48, 42,42,42,42,
-        62,65,69,72, 74,76,
-        62,65,69,67,
-        38,38,41,45, 43,38,36,41,
-        50,53,55,57,
-        62,65,69,67, 65,64,62,60,
-        50,57,62,55,
-        50,53,57,62, 57,55,53,50,
-        62,60,57,55, 53,57,60,62,
-        62,69,65,72
-    };
-    typedef struct { uint8_t trk, pat, nlen, gate, div, off; uint16_t mask; } dpat_s_t;
-    static const dpat_s_t dpats[13] = {
-        { 0, 0, 12, 16, SEQ_DIV_1X,   0, 0x95A5U },
-        { 1, 0,  7, 32, SEQ_DIV_1_2, 12, 0x5249U },
-        { 2, 0,  9, 10, SEQ_DIV_1X,  19, 0x05ADU },
-        { 3, 0, 16,  8, SEQ_DIV_1X,  28, 0xFD55U },
-        { 4, 0,  6, 14, SEQ_DIV_1X,  44, 0x0000U },
-        { 7, 0,  4, 14, SEQ_DIV_1X,  50, 0x55ADU },
-        { 8, 0,  8, 20, SEQ_DIV_1X,  54, 0xFFFFU },
-        { 9, 0,  4, 24, SEQ_DIV_1X,  62, 0x1111U },
-        {10, 0,  8, 16, SEQ_DIV_1_2, 66, 0x5555U },
-        {11, 0,  4, 10, SEQ_DIV_1X,  74, 0xFFFFU },
-        {13, 0,  8, 12, SEQ_DIV_1X,  78, 0x9249U },
-        {13, 1,  8, 14, SEQ_DIV_1X,  86, 0x55A5U },
-        {14, 0,  4, 18, SEQ_DIV_1X,  94, 0x1011U }
-    };
-    for (uint8_t i = 0; i < 13U; ++i) {
-        demo_fill_hits(&seq.tracks[dpats[i].trk].pat[dpats[i].pat],
-                       dpats[i].mask, dnotes + dpats[i].off, dpats[i].nlen, dpats[i].gate, dpats[i].div);
-    }
-
-    /* Per-track polymetric / chord / velocity / aux embellishments. */
-    static const uint8_t v1[5] = {115, 78, 98, 65, 108};
-    static const uint8_t c2[7] = {8, 9, 7, 8, 14, 12, 5};
-    static const int8_t  o3[5] = {0, 0, 1, 0, -1};
-    static const uint8_t v4[8] = {122, 60, 78, 55, 118, 65, 86, 70};
-
-    seq.tracks[0].pat[0].lanes[SEQ_LANE_VEL].length = 5;
-    memcpy(seq.tracks[0].pat[0].vel, v1, 5);
-    seq.tracks[0].pat[0].lfo[0] = (seq_lfo_cfg_t){ SEQ_LFO_SINE, 1U, 45U, SEQ_LFO_CC74 };
-    for (uint8_t t = 0; t < 3U; ++t) seq.tracks[t].scale_lock = 1U;
-
-    for (uint8_t i = 0; i < 7U; ++i) seq.tracks[1].pat[0].pitch[i].chord_inv = (uint8_t)(c2[i] | ((i & 1U) << 4));
-
-    seq_pattern_t *p3 = &seq.tracks[2].pat[0];
-    p3->lanes[SEQ_LANE_TRIG].length = 11; p3->lanes[SEQ_LANE_OCT].length = 5; p3->lanes[SEQ_LANE_AUX].length = 11;
-    p3->trig[3].flags = seq_trig_set_ratchet(p3->trig[3].flags, 3U);
-    p3->trig[7].prob = 75; p3->trig[10].prob = 75;
-    memcpy(p3->oct, o3, 5);
-    seq_aux_set_op(&p3->aux[10], SEQ_AUX_TABLE); p3->aux[10].arg1 = 0; p3->aux[10].arg2 = 4;
-
-    seq_pattern_t *p4 = &seq.tracks[3].pat[0];
-    p4->lanes[SEQ_LANE_VEL].length = 8;
-    memcpy(p4->vel, v4, 8);
-    for (uint8_t i = 0; i < 16U; i += 4U) p4->trig[i].flags |= SEQ_TRIG_ACCENT;
-    for (uint8_t i = 13U; i < 16U; ++i) { seq_aux_set_op(&p4->aux[i], SEQ_AUX_COND_FILL); p4->aux[i].arg1 = 0; }
-
-    seq.tracks[8].pat[0].lanes[SEQ_LANE_TRIG].length = 8;
-    seq.tracks[15].pat[0].lanes[SEQ_LANE_TRIG].div = SEQ_DIV_1_8;
-    for (uint8_t i = 0; i < 16U; ++i) {
-        seq.tracks[6].pat[0].trig[i].gate = 18; seq.tracks[6].pat[0].vel[i] = 110;
-        if ((i & 1U) == 0U) seq.tracks[15].pat[0].trig[i].flags = SEQ_TRIG_ACTIVE;
-        seq.tracks[15].pat[0].trig[i].gate = 44; seq.tracks[15].pat[0].vel[i] = 76;
-    }
-
-    /* All 6 Compositional Engines table: {trk, eng, sub, p1, p2, p3, p4} */
-    static const uint8_t dgen[7][7] = {
-        { 4, SEQ_GEN_CHANGE_RING, 1,  6, 255, 255, 255 }, /* T5: Bells Plain Bob */
-        { 5, SEQ_GEN_SCHILLINGER, 1,  0,   1,  80,  24 }, /* T6: Schillinger Hocket */
-        { 6, SEQ_GEN_COUNTER,     0,  0,   0,   4, 255 }, /* T7: Tintinnabuli */
-        { 7, SEQ_GEN_GRAMMAR,     0, 255, 255, 255, 255 }, /* T8: Motivic Grammar */
-        {12, SEQ_GEN_COUNTER,     1,  7,   0,   2, 255 }, /* T13: Contrary Motion */
-        {13, SEQ_GEN_PROCESS,     0, 50,  15, 255, 255 }, /* T14: Genetic Breed */
-        {15, SEQ_GEN_TONNETZ,     1, 255, 255, 255, 255}  /* T16: Tonnetz Triad Pad */
-    };
-    for (uint8_t i = 0; i < 7U; ++i) {
-        seq_pattern_t *p = &seq.tracks[dgen[i][0]].pat[0];
-        seq_gen_set_engine(dgen[i][0], dgen[i][1]);
-        p->gen.submode = dgen[i][2];
-        if (dgen[i][3] != 255U) p->gen.p1 = dgen[i][3];
-        if (dgen[i][4] != 255U) p->gen.p2 = dgen[i][4];
-        if (dgen[i][5] != 255U) p->gen.p3 = dgen[i][5];
-        if (dgen[i][6] != 255U) p->gen.p4 = dgen[i][6];
-    }
-
-    /* All 14 Musical MIDI FX table: {trk, slot, type, p1, p2, p3} */
-    static const uint8_t dfx[20][6] = {
-        { 0, 0, SEQ_FX_TRANSPOSE,  255, 255, 255 },
-        { 0, 1, SEQ_FX_RANGE_FOLD,  36,  60, 255 },
-        { 1, 0, SEQ_FX_VOICE_LEAD,  60,   1, 255 },
-        { 1, 1, SEQ_FX_STRUM,        3,   0, 255 },
-        { 2, 0, SEQ_FX_ECHO,         4,   2,  12 },
-        { 2, 1, SEQ_FX_ORNAMENT,     0,  35, 255 },
-        { 4, 0, SEQ_FX_CHANCE,      88,  20, 255 },
-        { 5, 0, SEQ_FX_POLY_RATCH,   0,   2,  12 },
-        { 7, 0, SEQ_FX_ORNAMENT,     1,  30, 255 },
-        { 8, 0, SEQ_FX_RANGE_FOLD,  36,  52, 255 },
-        { 9, 0, SEQ_FX_HARMONIZE,   19,  85, 255 },
-        { 9, 1, SEQ_FX_ARP,          2,   1,   2 },
-        {10, 0, SEQ_FX_NEG_HARM,     0, 100,   1 },
-        {10, 1, SEQ_FX_CHANCE,      80,  25, 255 },
-        {11, 0, SEQ_FX_MASK,         5,   8,   0 },
-        {11, 1, SEQ_FX_PHASE,        2,   4,   8 },
-        {13, 0, SEQ_FX_BOUNCE,       0,   4,   7 },
-        {14, 0, SEQ_FX_POLY_RATCH,   1,   2,  14 },
-        {14, 1, SEQ_FX_BOUNCE,       1,   3,   7 },
-        {15, 0, SEQ_FX_VOICE_LEAD,  57,   2, 255 }
-    };
-    for (uint8_t i = 0; i < 20U; ++i) {
-        seq_fx_slot_t *s = &seq.tracks[dfx[i][0]].pat[0].fx[dfx[i][1]];
-        seq_fx_set_type(s, dfx[i][2]);
-        if (dfx[i][3] != 255U) s->p1 = dfx[i][3];
-        if (dfx[i][4] != 255U) s->p2 = dfx[i][4];
-        if (dfx[i][5] != 255U) s->p3 = dfx[i][5];
-    }
-
-    /* Cross-Track Mod Matrix (LFO 2/2): 4 Musical Patch Cords! */
-    seq.mod_routes[0] = (seq_mod_route_t){ 3, SEQ_MSRC_TRIG,  0, SEQ_MDST_VEL,      -45, 0 }; /* T4 -> T1 Sidechain Duck */
-    seq.mod_routes[1] = (seq_mod_route_t){ 3, SEQ_MSRC_TRIG,  8, SEQ_MDST_STEP_CLK, 100, 0 }; /* T4 -> T9 Causal StepClk */
-    seq.mod_routes[2] = (seq_mod_route_t){ 0, SEQ_MSRC_LFO1,  1, SEQ_MDST_GATE,      35, 0 }; /* T1 LFO -> T2 Gate */
-    seq.mod_routes[3] = (seq_mod_route_t){ 4, SEQ_MSRC_PITCH, 10, SEQ_MDST_TRANSP,   20, 0 }; /* T5 Pitch -> T11 Transp */
-
-    /* 4 Curated Scenes (clean mix, zero clutter — unmute any of T1..T16 live in HOME!). */
-    static const uint16_t sc_unmute[4] = {
-        (1U<<0)|(1U<<1)|(1U<<2)|(1U<<3)|(1U<<15),                       /* Scn 1: Core Groove + Tonnetz Pad */
-        (1U<<0)|(1U<<3)|(1U<<4)|(1U<<5)|(1U<<6)|(1U<<7)|(1U<<8),        /* Scn 2: Generative + Causal Sub */
-        (1U<<0)|(1U<<3)|(1U<<9)|(1U<<10)|(1U<<11)|(1U<<13)|(1U<<14),    /* Scn 3: 14 MIDI FX + Process + PolyRt */
-        (1U<<0)|(1U<<1)|(1U<<3)|(1U<<6)|(1U<<7)|(1U<<8)|(1U<<12)|(1U<<15) /* Scn 4: Counterpoint Ensemble */
-    };
-    for (uint8_t s = 0; s < 4U; ++s) {
-        seq.scenes[s].used = 1U;
-        seq.scenes[s].mute_mask = (uint16_t)(~sc_unmute[s]);
-    }
-    seq_core_select_scene(0U);
-
-    /* 4-row Song Arrangement cycling all 4 showcase scenes! */
-    for (uint8_t r = 0; r < 4U; ++r) {
-        seq.song[r].scene = r;
-        seq.song[r].bars = 4;
-        seq.song[r].transpose = (r == 2U) ? 2 : 0;
-    }
-    seq_core_sync_audio_cfg();
-
-    for (uint8_t t = 0; t < SEQ_TRACKS; ++t) reset_track_runtime(t);
+    for (unsigned l = 0; l < SEQ_LFO_COUNT; ++l) seq.tracks[track].lfo_rt[l].last_cc = 255U;
 }
 
-SZ_FN void seq_core_clear_track(uint8_t track)
+/* Resolve Solo, Mute and the form conductor once for notes, CCs and tails.
+ * Closed tracks keep their clocks and can still drive other tracks. */
+SZ_FN void seq_core_update_mix(void)
+{
+    uint16_t solo = 0, unmuted = 0;
+    for (unsigned t = 0; t < SEQ_TRACKS; ++t) {
+        if (seq.tracks[t].solo) solo |= 1U << t;
+        if (!seq.tracks[t].muted) unmuted |= 1U << t;
+    }
+    uint16_t mask = seq.cadence_live == CAD_BREAK ? 0 : (solo ? solo : unmuted) & ~seq.staged_out;
+    if (mask == seq.audible_mask) return;
+    if (seq.playing) cancel_events(seq.audible_mask & ~mask, 0);
+    uint16_t opened = mask & ~seq.audible_mask;
+    for (unsigned t = 0; opened; ++t, opened >>= 1)
+        if (opened & 1U) invalidate_ccs(t);
+    seq.audible_mask = mask;
+    seq.energy.last_cc = 255U;
+}
+
+SZ_FN void seq_core_set_channel(uint8_t track, uint8_t channel)
+{
+    if (track >= SEQ_TRACKS || channel >= 16 || channel == seq.tracks[track].channel) return;
+    cancel_events(1U << track, 1);
+    seq.tracks[track].channel = channel;
+    seq.energy.last_cc = 255U;
+    invalidate_ccs(track);
+}
+
+SZ_FN void seq_core_clear_pattern(uint8_t track)
 {
     if (track >= SEQ_TRACKS) return;
-    release_track_notes(track);
+    cancel_events(1U << track, 0);
     init_empty_pattern(seq_track_pat(track), 60U);
+    seq_fx_reset_track_lfos(track);
     reset_track_runtime(track);
 }
 
@@ -698,6 +764,7 @@ SZ_FN void seq_core_clear_lane(uint8_t track, uint8_t lane)
     seq_pattern_t *p = seq_track_pat(track);
     switch (lane) {
     case SEQ_LANE_TRIG:
+        cancel_events(1U << track, 0);
         for (uint8_t i = 0; i < SEQ_MAX_STEPS; ++i) {
             p->trig[i].flags = 0;
             p->trig[i].gate = 0;
@@ -724,6 +791,8 @@ SZ_FN void seq_core_clear_lane(uint8_t track, uint8_t lane)
         memset(p->modb, 255, sizeof p->modb);
         break;
     case SEQ_LANE_AUX:
+        seq.tracks[track].tbl_rt.active = 0;
+        seq_core_reset_accum(track);
         memset(p->aux, 0, sizeof p->aux);
         break;
     default:
@@ -731,11 +800,104 @@ SZ_FN void seq_core_clear_lane(uint8_t track, uint8_t lane)
     }
 }
 
-SZ_FN void seq_core_copy_pattern(uint8_t src_t, uint8_t src_p, uint8_t dst_t, uint8_t dst_p)
+static uint8_t is_mod_lane(uint8_t lane)
 {
-    if (src_t >= SEQ_TRACKS || dst_t >= SEQ_TRACKS) return;
-    if (src_p >= SEQ_PATTERNS || dst_p >= SEQ_PATTERNS) return;
-    seq.tracks[dst_t].pat[dst_p] = seq.tracks[src_t].pat[src_p];
+    return lane == SEQ_LANE_MODA || lane == SEQ_LANE_MODB;
+}
+
+SZ_FN uint8_t seq_clip_matches(const seq_clipboard_t *clip, seq_clip_target_t dst)
+{
+    seq_clip_target_t src = clip->src;
+    return src.kind && src.kind == dst.kind && (dst.kind != CLIP_LANE ||
+           src.lane == dst.lane || (is_mod_lane(src.lane) && is_mod_lane(dst.lane)));
+}
+
+/* Targets come from the bounded UI selectors. Never retain a pointer into a bank. */
+SZ_FN void seq_core_copy(seq_clipboard_t *clip, seq_clip_target_t src)
+{
+    clip->src = src;
+    unsigned t = src.track;
+    const seq_track_t *tr = &seq.tracks[t];
+    switch (src.kind) {
+    case CLIP_ROW:   clip->row = seq.song[src.index]; break;
+    case CLIP_TABLE: clip->table = seq.tables[src.index]; break;
+    case CLIP_TRACK:
+        memcpy(clip->pat, tr->pat, sizeof clip->pat);
+        clip->scale_lock = tr->scale_lock;
+        clip->role = seq.conduct.role[t];
+        clip->stage = seq.conduct.stage[t];
+        clip->follow = (seq.energy.follow_mask >> t) & 1U;
+        break;
+    default: clip->pat[0] = tr->pat[src.index]; break;
+    }
+}
+
+static SZ_FN void paste_lane(seq_pattern_t *dst, unsigned lane, const seq_clipboard_t *clip)
+{
+    /* Step arrays are contiguous in seq_lane_id order, ending at mod_cc. */
+    static const uint16_t offset[SEQ_LANE_COUNT + 1] = {
+        offsetof(seq_pattern_t, trig), offsetof(seq_pattern_t, pitch),
+        offsetof(seq_pattern_t, vel),  offsetof(seq_pattern_t, oct),
+        offsetof(seq_pattern_t, moda), offsetof(seq_pattern_t, modb),
+        offsetof(seq_pattern_t, aux),  offsetof(seq_pattern_t, mod_cc)
+    };
+    unsigned from = clip->src.lane;
+    const seq_pattern_t *src = &clip->pat[0];
+    dst->lanes[lane] = src->lanes[from];
+    memcpy((uint8_t *)dst + offset[lane], (const uint8_t *)src + offset[from],
+           offset[lane + 1] - offset[lane]);
+    if (is_mod_lane(lane)) dst->mod_cc[lane - SEQ_LANE_MODA] = src->mod_cc[from - SEQ_LANE_MODA];
+}
+
+/* An immediate edit keeps the time remaining to each lane's next step.
+ * A quantized launch instead starts at the configured phase on its downbeat. */
+static SZ_FN void refresh_pattern(uint8_t t, unsigned lane, uint8_t restart)
+{
+    seq_track_t *tr = &seq.tracks[t];
+    if (lane == SEQ_LANE_COUNT) {
+        seq_fx_reset_track_lfos(t);
+        if (restart || !seq.playing) {
+            reset_track_runtime(t);
+            return;
+        }
+        reset_pattern_state(t);
+    } else if (lane == SEQ_LANE_AUX) {
+        tr->tbl_rt.active = 0;
+        seq_core_reset_accum(t);
+    }
+    for (unsigned l = 0; l < SEQ_LANE_COUNT; ++l) {
+        if (lane != SEQ_LANE_COUNT && lane != l) continue;
+        const seq_lane_hdr_t *h = &seq_track_pat(t)->lanes[l];
+        seq_lane_rt_t *rt = &tr->rt[l];
+        unsigned len = h->length ? h->length : 1U;
+        rt->step = (seq.playing && rt->started ? rt->step : h->phase) % len;
+    }
+}
+
+SZ_FN void seq_core_paste(const seq_clipboard_t *clip, seq_clip_target_t dst)
+{
+    if (!seq_clip_matches(clip, dst)) return;
+    unsigned t = dst.track;
+    seq_track_t *tr = &seq.tracks[t];
+    switch (dst.kind) {
+    case CLIP_ROW:   seq.song[dst.index] = clip->row; return;
+    case CLIP_TABLE: seq.tables[dst.index] = clip->table; return;
+    case CLIP_TRACK:
+        memcpy(tr->pat, clip->pat, sizeof tr->pat);
+        tr->scale_lock = clip->scale_lock;
+        seq.conduct.role[t] = clip->role;
+        seq.conduct.stage[t] = clip->stage;
+        seq.energy.follow_mask = (seq.energy.follow_mask & ~(1U << t)) | (clip->follow << t);
+        break;
+    case CLIP_PATTERN: tr->pat[dst.index] = clip->pat[0]; break;
+    case CLIP_LANE: paste_lane(&tr->pat[dst.index], dst.lane, clip); break;
+    default: return;
+    }
+
+    /* A scene may have selected a different pattern while the dialog was open. */
+    if (dst.kind != CLIP_TRACK && dst.index != tr->active_pat) return;
+    if (dst.kind != CLIP_LANE || dst.lane == SEQ_LANE_TRIG) cancel_events(1U << t, 0);
+    refresh_pattern(t, dst.kind == CLIP_LANE ? dst.lane : SEQ_LANE_COUNT, 0);
 }
 
 SZ_FN void seq_core_transform_pattern(uint8_t track, uint8_t op)
@@ -809,6 +971,55 @@ SZ_FN void seq_core_song_clear(void)
     seq.song_transpose = 0;
 }
 
+/* A scene replaces individual cues. A later per-track choice replaces the
+ * scene cue and may be combined with other individual track choices. */
+static SZ_FN void apply_launch(uint8_t scene, uint8_t restart)
+{
+    const seq_scene_t *sc = NULL;
+    if (scene < SEQ_SCENES) {
+        seq.active_scene = scene;
+        if (!seq.scenes[scene].used) {
+            seq_core_cancel_launches();
+            return;
+        }
+        sc = &seq.scenes[scene];
+    }
+    uint16_t changed = 0;
+    for (unsigned t = 0; t < SEQ_TRACKS; ++t) {
+        seq_track_t *tr = &seq.tracks[t];
+        uint8_t pat = sc ? sc->pat_idx[t] : tr->queued_pat;
+        if (sc) tr->muted = (sc->mute_mask >> t) & 1U;
+        if (pat >= SEQ_PATTERNS || pat == tr->active_pat) continue;
+        changed |= 1U << t;
+        tr->active_pat = pat;
+        refresh_pattern(t, SEQ_LANE_COUNT, restart);
+    }
+    seq_core_cancel_launches();
+    cancel_events(changed, 0);
+    if (sc) seq_core_update_mix();
+}
+
+SZ_FN void seq_core_select_pattern(uint8_t track, uint8_t pattern)
+{
+    if (track >= SEQ_TRACKS || pattern >= SEQ_PATTERNS) return;
+    seq_track_t *tr = &seq.tracks[track];
+    seq.queued_scene = SEQ_SCENES; /* Per-track cues, no scene snapshot. */
+    tr->queued_pat = pattern == tr->active_pat ? 255U : pattern;
+    if (!seq.playing || !seq.launch_grid) apply_launch(SEQ_SCENES, 0);
+}
+
+SZ_FN void seq_core_select_scene(uint8_t scene)
+{
+    if (scene >= SEQ_SCENES) return;
+    if (!seq.playing || !seq.launch_grid || !seq.scenes[scene].used) {
+        apply_launch(scene, 0);
+        return;
+    }
+    uint8_t cancel = scene == seq.queued_scene;
+    seq_core_cancel_launches();
+    if (!cancel) seq.queued_scene = scene;
+}
+
 SZ_FN void seq_core_song_apply_row(uint8_t row)
 {
     if (row >= SEQ_SONG_ROWS) row = 0;
@@ -819,7 +1030,8 @@ SZ_FN void seq_core_song_apply_row(uint8_t row)
         seq.song_transpose = 0;
         return;
     }
-    seq_core_select_scene(sr->scene < SEQ_SCENES ? sr->scene : 0U);
+    /* Song owns its row boundary, even when a manual cue targets the same tick. */
+    apply_launch(sr->scene < SEQ_SCENES ? sr->scene : 0U, 0);
     seq.song_transpose = sr->transpose;
     if (sr->tonnetz_step < 16U) {
         seq_tonnetz_select_step(sr->tonnetz_step);
@@ -828,6 +1040,10 @@ SZ_FN void seq_core_song_apply_row(uint8_t row)
 
 SZ_FN void seq_core_start(uint8_t reset_pos)
 {
+    if (!seq.playing || reset_pos) {
+        release_all_notes(0);
+        (void)seq_audio_consume_ticks();
+    }
     if (reset_pos) {
         seq.total_ticks = 0;
         seq_tonnetz_select_step(0U);
@@ -839,6 +1055,7 @@ SZ_FN void seq_core_start(uint8_t reset_pos)
         for (uint8_t t = 0; t < SEQ_TRACKS; ++t) reset_track_runtime(t);
         seq_audio_reset_clock(seq.analog_r_src == 0U ? 1U : 0U);
     }
+    seq.energy.last_cc = 255;
     seq.playing = 1U;
     seq_core_sync_audio_cfg();
     if (seq.midi_clock_out && seq.clock_src == SEQ_CLK_INT) {
@@ -854,6 +1071,8 @@ SZ_FN void seq_core_stop(void)
         midi_tx_ports(seq.midi_clock_out, &rt, 1U);
     }
     seq.playing = 0;
+    seq.freeze_len = 0;
+    seq.staged_out = seq.cadence_live = seq.auto_fill_live = seq.groove.fill_active = 0;
     seq_core_sync_audio_cfg();
     release_all_notes(0);
 }
@@ -866,6 +1085,7 @@ SZ_FN void seq_core_play_toggle(void)
 
 SZ_FN void seq_core_resync_lanes(void)
 {
+    seq_core_end_freeze();
     for (uint8_t t = 0; t < SEQ_TRACKS; ++t) reset_track_runtime(t);
     seq_audio_reset_clock(seq.analog_r_src == 0U ? 1U : 0U);
 }
@@ -897,23 +1117,10 @@ SZ_FN void seq_core_tap_tempo(uint32_t now_ms)
     tap_last_ms = now_ms;
 }
 
-SZ_FN void seq_core_select_scene(uint8_t scene_idx)
-{
-    if (scene_idx >= SEQ_SCENES) return;
-    seq.active_scene = scene_idx;
-    const seq_scene_t *sc = &seq.scenes[scene_idx];
-    if (!sc->used) return;
-    for (uint8_t t = 0; t < SEQ_TRACKS; ++t) {
-        seq.tracks[t].muted = (sc->mute_mask >> t) & 1U;
-        if (sc->pat_idx[t] < SEQ_PATTERNS) {
-            seq.tracks[t].active_pat = sc->pat_idx[t];
-        }
-    }
-}
-
 SZ_FN void seq_core_store_scene(uint8_t scene_idx)
 {
     if (scene_idx >= SEQ_SCENES) return;
+    seq_core_cancel_launches();
     seq_scene_t *sc = &seq.scenes[scene_idx];
     sc->used = 1U;
     sc->mute_mask = 0;
@@ -924,33 +1131,54 @@ SZ_FN void seq_core_store_scene(uint8_t scene_idx)
     seq.active_scene = scene_idx;
 }
 
-SZ_FN void seq_core_live_note(uint8_t track, uint8_t note, uint8_t vel, uint8_t chord_inv)
+/* Release by original input, independent of subsequent voicing/scale edits.
+ * Owner zero releases all local keys on this track, leaving MIDI held. */
+SZ_FN void seq_core_release_key(uint8_t track, uint16_t owner)
 {
-    if (track >= SEQ_TRACKS) return;
+    for (unsigned i = 0; i < SEQ_MAX_ACTIVE_NOTES; ++i) {
+        seq_active_note_t *n = &seq.active_notes[i];
+        if (!n->active || n->track != track || !n->owner) continue;
+        if (owner ? n->owner != owner : n->owner >= 128U) continue;
+        n->active = 0;
+        if (n->priority == VOICE_SHARED) continue;
+        unsigned j;
+        for (j = 0; j < SEQ_MAX_ACTIVE_NOTES; ++j) {
+            seq_active_note_t *other = &seq.active_notes[j];
+            if (other->active && other->priority == VOICE_SHARED &&
+                other->track == track && other->note == n->note) {
+                other->priority = VOICE_ATTACK;
+                break;
+            }
+        }
+        if (j == SEQ_MAX_ACTIVE_NOTES) release_voice(n);
+    }
+}
+
+SZ_FN void seq_core_live_note(uint8_t track, uint16_t owner, uint8_t note, uint8_t vel, uint8_t chord_inv)
+{
+    if (track >= SEQ_TRACKS || !owner || !vel) return;
     seq_track_t *tr = &seq.tracks[track];
     uint8_t notes[6];
     uint8_t cnt = seq_chord_notes(note, chord_inv, notes);
-    uint8_t aud = (tr->out_ports & 4U) ? 1U : 0U;
-
     for (uint8_t i = 0; i < cnt; ++i) {
         uint8_t n = tr->scale_lock
             ? seq_quantize_note(notes[i], seq.global_root, seq.global_scale)
             : notes[i];
-        if (vel > 0U) {
-            send_note_on_managed(track, tr->channel, n, vel, tr->out_ports & 3U, aud, 0U, 0U);
-            tr->last_note = n;
-            tr->activity = 15U;
-        } else {
-            /* Release matching held live note (rem_ticks == 0). */
-            for (int k = 0; k < SEQ_MAX_ACTIVE_NOTES; ++k) {
-                seq_active_note_t *an = &seq.active_notes[k];
-                if (an->active && an->track == track && an->note == n && an->rem_ticks == 0U) {
-                    send_note_off_raw(an->track, an->ch, an->note, an->ports, an->audition);
-                    an->active = 0;
-                }
-            }
-        }
+        if (!send_note_on_managed(track, n, vel, 0, 0, owner)) continue;
+        tr->last_note = n;
+        tr->activity = 15U;
     }
+}
+
+SZ_FN void seq_core_record_live(uint8_t track, uint8_t note, uint8_t vel, uint8_t chord_inv)
+{
+    seq_pattern_t *p = seq_track_pat(track);
+    const seq_lane_rt_t *rt = seq.tracks[track].rt;
+    p->trig[rt[SEQ_LANE_TRIG].step].flags |= SEQ_TRIG_ACTIVE;
+    seq_pitch_step_t *pitch = &p->pitch[rt[SEQ_LANE_PITCH].step];
+    pitch->note = note;
+    pitch->chord_inv = chord_inv;
+    p->vel[rt[SEQ_LANE_VEL].step] = vel;
 }
 
 SZ_FN void seq_core_midi_in(unsigned source, const uint8_t *msg, size_t len)
@@ -966,7 +1194,7 @@ SZ_FN void seq_core_midi_in(unsigned source, const uint8_t *msg, size_t len)
         else if (seq.clock_src == SEQ_CLK_EXT_BLE && source == FM1_MIDI_BLE) accept = 1U;
         else if (seq.clock_src == SEQ_CLK_EXT_DIN && source == FM1_MIDI_DIN) accept = 1U;
         if (accept) {
-            if (st == 0xF8U) seq_audio_ext_clock_pulse();
+            if (st == 0xF8U) { if (seq.playing) seq_audio_ext_clock_pulse(); }
             else if (st == 0xFAU) seq_core_start(1U);
             else if (st == 0xFBU) seq_core_start(0U);
             else if (st == 0xFCU) seq_core_stop();
@@ -993,16 +1221,11 @@ SZ_FN void seq_core_midi_in(unsigned source, const uint8_t *msg, size_t len)
         uint8_t vel = (type == 0x90U) ? (msg[2] & 127U) : 0U;
         for (uint8_t t = 0; t < SEQ_TRACKS; ++t) {
             if (seq.tracks[t].channel == ch) {
-                seq_core_live_note(t, note, vel, 0);
-                if (seq.recording && seq.playing && vel > 0U) {
-                    seq_pattern_t *p = seq_track_pat(t);
-                    uint8_t ts = seq.tracks[t].rt[SEQ_LANE_TRIG].step;
-                    uint8_t ps = seq.tracks[t].rt[SEQ_LANE_PITCH].step;
-                    uint8_t vs = seq.tracks[t].rt[SEQ_LANE_VEL].step;
-                    p->trig[ts].flags |= SEQ_TRIG_ACTIVE;
-                    p->pitch[ps].note = note;
-                    p->vel[vs] = vel;
-                }
+                uint16_t owner = (uint16_t)(((source + 1U) << 7) | note);
+                seq_core_release_key(t, owner);
+                if (!vel) continue;
+                seq_core_live_note(t, owner, note, vel, 0);
+                if (seq.recording && seq.playing) seq_core_record_live(t, note, vel, 0);
             }
         }
     }
@@ -1070,20 +1293,25 @@ static SZ_FN uint8_t advance_lane(seq_lane_rt_t *rt, const seq_lane_hdr_t *h)
 
 static SZ_FN void schedule_pending_trig(uint8_t track, uint8_t note, uint8_t vel,
                                   uint8_t chord_inv, uint8_t gate_ticks,
-                                  uint16_t delay_ticks, uint8_t from_fx)
+                                  uint16_t delay_ticks, uint8_t from_fx, uint8_t flags)
 {
+    /* Keep the earliest FX tails across all tracks. A primary attack may
+     * displace any tail, but pending attacks are never eviction candidates.
+     * Relative deadlines stay valid across the 16-bit event clock wrap. */
+    int latest = (flags & SEQ_TRIG_ACTIVE) ? -1 : (int)delay_ticks;
+    int replace = -1;
     for (int i = 0; i < SEQ_MAX_PENDING; ++i) {
-        if (!seq.pending_trigs[i].active) {
-            seq.pending_trigs[i].active = 1U;
-            seq.pending_trigs[i].track = track;
-            seq.pending_trigs[i].note = note;
-            seq.pending_trigs[i].vel = vel;
-            seq.pending_trigs[i].chord_inv = chord_inv;
-            seq.pending_trigs[i].gate_ticks = gate_ticks;
-            seq.pending_trigs[i].from_fx = from_fx;
-            seq.pending_trigs[i].delay_ticks = delay_ticks;
-            return;
-        }
+        seq_pending_trig_t *pt = &seq.pending_trigs[i];
+        if (!pt->active) { replace = i; break; }
+        if (pt->flags & SEQ_TRIG_ACTIVE) continue;
+        int remaining = (uint16_t)(pt->due_tick - event_tick);
+        if (remaining > latest) { latest = remaining; replace = i; }
+    }
+    if (replace >= 0) {
+        if (flags & SEQ_TRIG_ACTIVE) waiting |= 1U << track;
+        seq.pending_trigs[replace] = (seq_pending_trig_t){1U, track, note, vel,
+            chord_inv, gate_ticks, from_fx, flags,
+            (uint16_t)(event_tick + delay_ticks)};
     }
 }
 
@@ -1104,11 +1332,14 @@ SZ_FN void seq_core_send_aftertouch(uint8_t track, uint8_t val)
 }
 
 SZ_FN void seq_core_emit_single_note(uint8_t track, uint8_t note, uint8_t vel,
-                               uint8_t gate_ticks, uint8_t tie, uint8_t accent)
+                               uint8_t gate_ticks, uint8_t flags, uint16_t delay_ticks)
 {
     if (track >= SEQ_TRACKS) return;
+    if (delay_ticks) {
+        schedule_pending_trig(track, note, vel, 0, gate_ticks, delay_ticks, 1U, flags);
+        return;
+    }
     seq_track_t *tr = &seq.tracks[track];
-    uint8_t aud = (tr->out_ports & 4U) ? 1U : 0U;
     uint32_t g = ((uint32_t)gate_ticks * (uint32_t)seq.global_gate_pct) / 100U;
     if (g < 2U) g = 2U;
     if (g > 384U) g = 384U;
@@ -1119,25 +1350,16 @@ SZ_FN void seq_core_emit_single_note(uint8_t track, uint8_t note, uint8_t vel,
         if (nn < 0) nn = 0;
         if (nn > 127) nn = 127;
     }
-    uint8_t n = tr->scale_lock
+    uint8_t n = tr->scale_lock && !(flags & SEQ_EVENT_HARMONY)
         ? seq_quantize_note((uint8_t)nn, seq.global_root, seq.global_scale)
         : (uint8_t)nn;
-    send_note_on_managed(track, tr->channel, n, vel, tr->out_ports & 3U, aud, (uint16_t)g, tie);
+    if (!send_note_on_managed(track, n, vel, (uint16_t)g, flags, 0)) return;
     tr->last_note = n;
     tr->last_vel = vel;
     tr->activity = 15U;
 
-    if (accent && seq.analog_r_src == (uint8_t)(track + 1U)) {
-        seq_audio_analog_trig(1U);
-    } else if (seq.analog_r_src == (uint8_t)(track + 1U)) {
-        seq_audio_analog_trig(0U);
-    }
-}
-
-SZ_FN void seq_core_schedule_fx_note(uint8_t track, uint8_t note, uint8_t vel,
-                               uint8_t gate_ticks, uint16_t delay_ticks)
-{
-    schedule_pending_trig(track, note, vel, 0, gate_ticks, delay_ticks, 1U);
+    if (seq.playing && seq.analog_r_src == (uint8_t)(track + 1U))
+        seq_audio_analog_trig((flags & SEQ_TRIG_ACCENT) != 0U);
 }
 
 static SZ_FN void tick_track_table(uint8_t t)
@@ -1189,34 +1411,30 @@ SZ_FN void seq_core_audition_fx(uint8_t track, uint8_t note, uint8_t vel, uint8_
             tr->tbl_rt.table_idx = (uint8_t)table_idx;
             tr->tbl_rt.row = 0;
             tr->tbl_rt.speed_ticks = 6U;
-            tr->tbl_rt.tick_rem = 0;
+            tr->tbl_rt.tick_rem = tr->tbl_rt.speed_ticks - 1U;
+            const seq_table_row_t *first = &seq.tables[table_idx].rows[0];
+            if (first->cmd == SEQ_TBL_RETRIG && !first->pitch && !first->vel) {
+                if (first->cc_val <= 127U)
+                    seq_core_send_cc(track, seq_track_pat(track)->mod_cc[0], first->cc_val);
+                tr->tbl_rt.row = 1U;
+            }
             tr->tbl_rt.base_note = note;
             tr->tbl_rt.base_vel = vel;
             tr->tbl_rt.base_chord_inv = chord_inv;
         }
-        seq_fx_process_step(track, 0U, note, vel, chord_inv, 24U, 0U, 0U);
+        seq_fx_process_step(track, note, vel, chord_inv, 24U, 0U);
+        if (!seq.playing) seq_audio_preview_clock(1);
     }
 }
 
 static SZ_FN void tick_energy_conductor(void)
 {
     seq_energy_t *en = &seq.energy;
-    static const uint16_t bar_cycles[4] = { 4, 8, 16, 32 };
-    uint32_t period = (uint32_t)bar_cycles[en->bars & 3U] * 384U;
-    uint32_t pos = period ? (seq.total_ticks % period) : 0U;
-    uint8_t pct = (uint8_t)((pos * 100U) / (period ? period : 1U));
+    uint32_t period = seq_energy_period();
+    uint8_t pct = (seq.total_ticks % period) * 100U / period;
 
-    if (en->curve == 0U) {
-        en->live_level = en->level;
-    } else if (en->curve == 1U) { /* Build-Up ramp */
-        en->live_level = (uint8_t)((pct * en->level) / 100U);
-    } else if (en->curve == 2U) { /* Smooth Triangle Wave (starts at 50% mid-wave, never silent on bar 1) */
-        uint8_t wp = (uint8_t)((pct + 25U) % 100U);
-        uint8_t tri = (wp < 50U) ? (uint8_t)(wp * 2U) : (uint8_t)((100U - wp) * 2U);
-        en->live_level = (uint8_t)((tri * en->level) / 100U);
-    } else if (en->curve == 3U) { /* Climax (exponential surge then drop) */
-        uint8_t expv = (uint8_t)(((uint32_t)pct * pct) / 100U);
-        en->live_level = (uint8_t)((expv * en->level) / 100U);
+    if (en->curve != 4U) {
+        en->live_level = seq_energy_at(pct);
     } else { /* Drift (bar-by-bar organic walk) */
         if ((seq.total_ticks % 96U) == 0U) {
             int d = (int)(rng_next() % 15U) - 7;
@@ -1227,6 +1445,8 @@ static SZ_FN void tick_energy_conductor(void)
         }
     }
 
+    seq_form_tick();
+    seq_core_update_mix();
     if (en->macro_cc > 0U && (seq.total_ticks % 8U) == 0U) {
         static const uint8_t mcc[5] = { 0, 74, 1, 71, 91 };
         uint8_t cc_val = (uint8_t)((en->live_level * 127U) / 100U);
@@ -1234,7 +1454,7 @@ static SZ_FN void tick_energy_conductor(void)
             en->last_cc = cc_val;
             uint8_t cc_num = mcc[en->macro_cc < 5U ? en->macro_cc : 1U];
             for (uint8_t t = 0; t < SEQ_TRACKS; ++t) {
-                if ((en->follow_mask & (1U << t)) && !seq.tracks[t].muted) {
+                if (en->follow_mask & seq.audible_mask & (1U << t)) {
                     seq_core_send_cc(t, cc_num, cc_val);
                 }
             }
@@ -1242,7 +1462,38 @@ static SZ_FN void tick_energy_conductor(void)
     }
 }
 
-static SZ_FN void advance_tracks_one_tick(uint8_t any_solo)
+/* Read either ring in playback order. Ping turns without doubled endpoints. */
+static SZ_FN unsigned freeze_index(unsigned pos)
+{
+    unsigned n = seq.freeze_len; /* Clamped to available history at key-down. */
+    unsigned period = seq.freeze_dir == 2 && n > 1 ? 2 * n - 2 : n;
+    unsigned i = seq.freeze_pos % period;
+    seq.freeze_pos = (i + 1) % period;
+    if (seq.freeze_dir == 1) i = n - 1 - i;
+    else if (i >= n) i = period - i;
+    return (pos + 8 - n + i) & 7;
+}
+
+/* Live and frozen steps share the scheduler, conductor and FX chain. */
+static SZ_FN void emit_step(uint8_t t, const seq_phrase_step_t *s)
+{
+    if (!s->vel) {
+        if (!(s->flags & SEQ_TRIG_ACTIVE)) gaps |= 1U << t;
+        return;
+    }
+    uint8_t ratchet = seq_trig_ratchet(s->flags);
+    for (uint8_t r = 0; r < ratchet; ++r) {
+        uint8_t flags = SEQ_TRIG_ACTIVE | (s->flags & SEQ_TRIG_ACCENT);
+        if (r) flags |= SEQ_EVENT_REPEAT;
+        if (r + 1U < ratchet) flags |= SEQ_EVENT_SHORT;
+        else flags |= s->flags & SEQ_TRIG_ART;
+        uint16_t d = s->delay + r * s->span;
+        if (!d) seq_fx_process_step(t, s->note, s->vel, s->chord_inv, s->gate, flags);
+        else schedule_pending_trig(t, s->note, s->vel, s->chord_inv, s->gate, d, 0U, flags);
+    }
+}
+
+static SZ_FN void advance_tracks_one_tick(void)
 {
     /* Determine which tracks are causally step-clocked by another track via Cross-Track Mod! */
     uint16_t clk_gated_mask = 0;
@@ -1298,7 +1549,7 @@ static SZ_FN void advance_tracks_one_tick(uint8_t any_solo)
             uint8_t is_pass1 = seq_gen_is_hocket(&p->gen) || ((clk_gated_mask & (1U << t)) != 0U);
             if ((pass == 0U && is_pass1) || (pass == 1U && !is_pass1)) continue;
 
-            uint8_t audible = any_solo ? tr->solo : !tr->muted;
+            uint8_t audible = (seq.audible_mask >> t) & 1U;
 
             if (audible) {
                 /* Advance active M8 Micro-Table at tick rate. */
@@ -1315,6 +1566,7 @@ static SZ_FN void advance_tracks_one_tick(uint8_t any_solo)
             }
 
             if (lane_hit[t][SEQ_LANE_TRIG]) {
+                boundaries |= 1U << t;
                 /* If muted on Pass 1 (linked track), nothing to emit or feed downstream. */
                 if (!audible && pass == 1U) continue;
 
@@ -1322,14 +1574,27 @@ static SZ_FN void advance_tracks_one_tick(uint8_t any_solo)
                 const seq_trig_step_t *st = &p->trig[ts];
                 uint16_t step_ticks = tr->rt[SEQ_LANE_TRIG].step_ticks;
 
+                /* Reserve a silent entry before probability and conditions.
+                 * During phrase playback keep advancing the real generator
+                 * and Aux state but suppress their live note output. */
+                seq_phrase_step_t *capture = NULL;
+                uint8_t frozen = seq.freeze_len && seq.freeze_track == t;
+                if (audible && frozen && seq.freeze_mode != FREEZE_PITCH && tr->phrase_size) {
+                    seq.freeze_mode = FREEZE_PHRASE;
+                    emit_step(t, &tr->phrase[freeze_index(tr->phrase_pos)]);
+                } else if (audible) {
+                    capture = &tr->phrase[tr->phrase_pos];
+                    tr->phrase_pos = (tr->phrase_pos + 1) & 7;
+                    if (tr->phrase_size < 8) ++tr->phrase_size;
+                    capture->vel = 0;
+                    capture->flags = SEQ_TRIG_ACTIVE;
+                }
+
                 int note = 60;
                 int vel = 100;
                 uint8_t chord_inv = 0;
                 uint8_t gate = 12U;
-                uint8_t tie = 0;
                 uint8_t accent = 0;
-                uint8_t ratchet = 1U;
-
                 uint8_t pat_rhythm = 1U;
                 if (p->gen.engine != SEQ_GEN_OFF) {
                     /* Evaluate Pattern-First Compositional Generative Engine! */
@@ -1344,26 +1609,19 @@ static SZ_FN void advance_tracks_one_tick(uint8_t any_solo)
                                   p->gen.engine != SEQ_GEN_SCHILLINGER &&
                                   p->gen.engine != SEQ_GEN_COUNTER &&
                                   (st->flags & SEQ_TRIG_ACTIVE)) ? 1U : 0U;
-                    int base_prob = pat_rhythm ? (int)st->prob : 100;
-                    int prob = base_prob + (int)seq.global_prob_bias;
-                    if (prob <= 0) continue;
-                    if (prob < 100 && (int)(rng_next() % 100U) >= prob) continue;
-
                     note = (int)go.note + (int)tr->accum_pitch;
                     vel = (int)go.vel + (int)tr->accum_vel;
                     chord_inv = go.chord_inv;
                     gate = go.gate_ticks;
                     accent = go.accent;
-                    if (pat_rhythm) {
-                        tie = (st->flags & SEQ_TRIG_TIE) ? 1U : 0U;
-                        ratchet = seq_trig_ratchet(st->flags);
-                    }
                 } else {
-                    if (!(st->flags & SEQ_TRIG_ACTIVE)) continue;
-
-                    int prob = (int)st->prob + (int)seq.global_prob_bias;
-                    if (prob <= 0) continue;
-                    if (prob < 100 && (int)(rng_next() % 100U) >= prob) continue;
+                    if (!(st->flags & SEQ_TRIG_ACTIVE)) {
+                        if (capture) {
+                            capture->flags = 0;
+                            gaps |= 1U << t;
+                        }
+                        continue;
+                    }
 
                     const seq_pitch_step_t *ps = &p->pitch[tr->rt[SEQ_LANE_PITCH].step];
                     note = (int)ps->note + (int)p->oct[tr->rt[SEQ_LANE_OCT].step] * 12 + (int)tr->accum_pitch;
@@ -1372,9 +1630,14 @@ static SZ_FN void advance_tracks_one_tick(uint8_t any_solo)
                     accent = (st->flags & SEQ_TRIG_ACCENT) ? 1U : 0U;
                     if (accent) vel += 20;
                     gate = st->gate ? st->gate : (uint8_t)(step_ticks / 2U);
-                    tie = (st->flags & SEQ_TRIG_TIE) ? 1U : 0U;
-                    ratchet = seq_trig_ratchet(st->flags);
                 }
+
+                int prob = (pat_rhythm ? st->prob : 100) + seq.global_prob_bias;
+                /* Combine the former Energy attenuation with step probability
+                 * once, so a ratchet is accepted or rejected as a group. */
+                int energy = audible ? seq_energy_delta(t) : 0;
+                if (energy < -10) prob = (prob > 100 ? 100 : prob) * (75 + energy) / 100;
+                if (prob <= 0 || (prob < 100 && (int)(rng_next() % 100U) >= prob)) continue;
 
                 /* Record ghost conductor state BEFORE mute check so soloing Hocket/Tintinnabuli works! */
                 if (note < 0) note = 0;
@@ -1393,8 +1656,8 @@ static SZ_FN void advance_tracks_one_tick(uint8_t any_solo)
                 } else if (ax->op == SEQ_AUX_COND_FILL) {
                     uint8_t cm = (uint8_t)(ax->arg1 & 7U);
                     uint8_t ok = 1U;
-                    if (cm == 0U) ok = seq.groove.fill_active;
-                    else if (cm == 1U) ok = !seq.groove.fill_active;
+                    if (cm == 0U) ok = seq_fill_active();
+                    else if (cm == 1U) ok = !seq_fill_active();
                     else if (cm == 2U) ok = (tr->loop_count == 0U);
                     else if (cm == 3U) ok = (tr->loop_count > 0U);
                     else if (cm == 4U) ok = tr->last_step_fired;
@@ -1426,6 +1689,18 @@ static SZ_FN void advance_tracks_one_tick(uint8_t any_solo)
                 if (vel > 127) vel = 127;
                 if (gate < 2U) gate = 2U;
 
+                tr->last_step_fired = 1U;
+                if (!capture) continue;
+
+                /* Pitch Freeze keeps the incoming rhythm. */
+                if (frozen && tr->history_size) {
+                    note = tr->history[freeze_index(tr->history_pos)];
+                } else {
+                    tr->history[tr->history_pos] = note;
+                    tr->history_pos = (tr->history_pos + 1) & 7;
+                    if (tr->history_size < 8) ++tr->history_size;
+                }
+
                 /* Launch M8 Micro-Table if Aux op == SEQ_AUX_TABLE! */
                 if (ax->op == SEQ_AUX_TABLE) {
                     uint8_t tidx = (ax->arg1 >= 0 && ax->arg1 < SEQ_TABLES) ? (uint8_t)ax->arg1 : 0U;
@@ -1440,47 +1715,29 @@ static SZ_FN void advance_tracks_one_tick(uint8_t any_solo)
                     tr->tbl_rt.base_chord_inv = chord_inv;
                 }
 
-                tr->last_step_fired = 1U;
                 int delay = 0;
                 if ((ts & 1U) && seq.swing > 50U) {
                     delay += ((int)(seq.swing - 50U) * (int)step_ticks) / 50;
                 }
-                if (seq.groove.template_id > 0U && seq.groove.amount > 0U) {
-                    int gd = (int)groove_tbl[seq.groove.template_id & 7U][ts & 7U];
-                    delay += (gd * (int)seq.groove.amount) / 100;
-                }
+                delay += seq_groove_offset(ts);
                 if (pat_rhythm) delay += (int)st->micro;
                 if (delay < 0) delay = 0;
 
-                if (ratchet == 1U) {
-                    if (delay == 0) {
-                        seq_fx_process_step(t, ts, (uint8_t)note, (uint8_t)vel, chord_inv, gate, tie, accent);
-                    } else {
-                        schedule_pending_trig(t, (uint8_t)note, (uint8_t)vel, chord_inv,
-                                              gate, (uint16_t)delay, 0U);
-                    }
-                } else {
-                    uint16_t sub_span = step_ticks / ratchet;
-                    if (sub_span < 2U) sub_span = 2U;
-                    uint8_t sub_gate = (uint8_t)(sub_span / 2U);
-                    if (sub_gate < 2U) sub_gate = 2U;
-                    for (uint8_t r = 0; r < ratchet; ++r) {
-                        uint16_t d = (uint16_t)(delay + (int)(r * sub_span));
-                        if (d == 0U) {
-                            seq_fx_process_step(t, ts, (uint8_t)note, (uint8_t)vel, chord_inv,
-                                                sub_gate, 0U, accent);
-                        } else {
-                            schedule_pending_trig(t, (uint8_t)note, (uint8_t)vel, chord_inv,
-                                                  sub_gate, d, 0U);
-                        }
-                    }
-                }
+                /* Reuse the stored ratchet and articulation bits verbatim. */
+                uint8_t flags = pat_rhythm ? st->flags & ~SEQ_TRIG_ACCENT : SEQ_TRIG_ACTIVE;
+                if (accent) flags |= SEQ_TRIG_ACCENT;
+                uint8_t ratchet = seq_trig_ratchet(flags);
+                uint16_t span = step_ticks / ratchet;
+                if (span < 2U) span = 2U;
+                if (ratchet > 1U) gate = span < 4U ? 2U : (uint8_t)(span / 2U);
+                *capture = (seq_phrase_step_t){note, vel, chord_inv, gate, flags, delay, span};
+                emit_step(t, capture);
             }
         }
     }
 }
 
-static SZ_FN void process_one_tick(void)
+static SZ_FN void advance_transport(void)
 {
     if (seq.midi_clock_out && seq.clock_src == SEQ_CLK_INT && (seq.total_ticks % 4U) == 0U) {
         uint8_t f8 = 0xF8U;
@@ -1492,11 +1749,13 @@ static SZ_FN void process_one_tick(void)
         seq_audio_click(beat == 0U ? 1U : 0U);
     }
 
+    uint8_t row_changed = 0;
     /* 64-Row Song Arranger progression on exact 1-bar boundaries (384 ticks)! */
     if (seq.song_mode != SEQ_SONG_OFF && seq.total_ticks > 0U && (seq.total_ticks % 384U) == 0U) {
         uint8_t cur_bars = seq.song[seq.song_row].bars;
         if (cur_bars == 0U) cur_bars = 1U;
         if (++seq.song_bar >= cur_bars) {
+            row_changed = 1;
             uint8_t next_r = (uint8_t)(seq.song_row + 1U);
             if (next_r >= SEQ_SONG_ROWS || seq.song[next_r].bars == 0U) {
                 if (seq.song_mode == SEQ_SONG_LOOP && seq.song[0].bars > 0U) {
@@ -1511,6 +1770,10 @@ static SZ_FN void process_one_tick(void)
         }
     }
 
+    if (seq.queued_scene != 255U &&
+        seq.total_ticks % (seq.launch_grid == 1 ? SEQ_PPQN : 4U * SEQ_PPQN) == 0U)
+        apply_launch(seq.queued_scene, 1);
+
     /* Master Polymetric Reset Bar (Groove Conductor: Free / 4 / 8 / 16 / 32 bars)! */
     if (seq.groove.reset_bars > 0U && seq.total_ticks > 0U) {
         static const uint16_t rb_tbl[5] = { 0, 4, 8, 16, 32 };
@@ -1519,53 +1782,77 @@ static SZ_FN void process_one_tick(void)
     }
 
     /* Advance Global Conductors (Tonnetz + Energy) & all 16 tracks' 4 Mod LFOs. */
-    seq_tonnetz_tick();
+    if (!row_changed || seq.song[seq.song_row].tonnetz_step >= 16U) seq_tonnetz_tick();
     tick_energy_conductor();
     seq_fx_tick_lfos();
+}
 
-    /* Tick down active Note-Offs. */
+static SZ_FN void process_one_tick(void)
+{
+    ++event_tick;
+    if (seq.playing) advance_transport();
+    uint8_t preview = 0;
+    /* Tick down active Note-Offs. Held keyboard notes have no deadline. */
     for (int i = 0; i < SEQ_MAX_ACTIVE_NOTES; ++i) {
         seq_active_note_t *n = &seq.active_notes[i];
         if (n->active && n->rem_ticks > 0U) {
-            if (--n->rem_ticks == 0U) {
-                send_note_off_raw(n->track, n->ch, n->note, n->ports, n->audition);
-                n->active = 0;
-            }
+            if (n->priority == VOICE_ATTACK) n->priority = VOICE_PRIMARY;
+            if (--n->rem_ticks == 0U) release_voice(n);
+            else preview = 1;
         }
-    }
-
-    uint8_t any_solo = 0;
-    for (uint8_t t = 0; t < SEQ_TRACKS; ++t) {
-        if (seq.tracks[t].solo) { any_solo = 1U; break; }
     }
 
     /* Live Punch-in Half-Time / Double-Time! */
-    if (seq.punch_mask & SEQ_PUNCH_HALF) {
-        if ((seq.total_ticks & 1U) == 0U) advance_tracks_one_tick(any_solo);
+    if (!seq.playing) {
+        for (uint8_t t = 0; t < SEQ_TRACKS; ++t) {
+            if (!seq.tracks[t].tbl_rt.active) continue;
+            tick_track_table(t);
+            preview = 1;
+        }
+    } else if ((seq.punch_mask & SEQ_PUNCH_HALF) || seq.cadence_live == CAD_HALF) {
+        if ((seq.total_ticks & 1U) == 0U) advance_tracks_one_tick();
     } else if (seq.punch_mask & SEQ_PUNCH_DOUBLE) {
-        advance_tracks_one_tick(any_solo);
-        advance_tracks_one_tick(any_solo);
+        advance_tracks_one_tick();
+        advance_tracks_one_tick();
     } else {
-        advance_tracks_one_tick(any_solo);
+        advance_tracks_one_tick();
     }
 
-    /* Fire due pending triggers (swing / micro / ratchets / MIDI Echo / Strum). */
+    /* Delayed attacks win over echoes on the same tick, regardless of slot order. */
+    int first_tail = SEQ_MAX_PENDING;
     for (int i = 0; i < SEQ_MAX_PENDING; ++i) {
         seq_pending_trig_t *pt = &seq.pending_trigs[i];
         if (!pt->active) continue;
-        if (pt->delay_ticks > 0U) --pt->delay_ticks;
-        if (pt->delay_ticks == 0U) {
-            if (pt->from_fx) {
-                seq_core_emit_single_note(pt->track, pt->note, pt->vel, pt->gate_ticks, 0U, 0U);
-            } else {
-                seq_fx_process_step(pt->track, seq.tracks[pt->track].rt[SEQ_LANE_TRIG].step,
-                                    pt->note, pt->vel, pt->chord_inv, pt->gate_ticks, 0U, 0U);
-            }
+        if (seq.playing && !(seq.audible_mask & (1U << pt->track))) {
+            if (pt->flags & SEQ_TRIG_ACTIVE) boundaries |= 1U << pt->track;
             pt->active = 0;
+            continue;
         }
+        preview = 1;
+        if (pt->due_tick != event_tick) continue;
+        if (!(pt->flags & SEQ_TRIG_ACTIVE)) {
+            if (first_tail == SEQ_MAX_PENDING) first_tail = i;
+            continue;
+        }
+        pt->active = 0;
+        boundaries |= 1U << pt->track;
+        if (pt->from_fx)
+            seq_core_emit_single_note(pt->track, pt->note, pt->vel, pt->gate_ticks, pt->flags, 0U);
+        else
+            seq_fx_process_step(pt->track, pt->note, pt->vel, pt->chord_inv, pt->gate_ticks, pt->flags);
     }
 
-    seq.total_ticks++;
+    /* All remaining due entries have already passed through the FX chain. */
+    for (int i = first_tail; i < SEQ_MAX_PENDING; ++i) {
+        seq_pending_trig_t *pt = &seq.pending_trigs[i];
+        if (!pt->active || pt->due_tick != event_tick) continue;
+        pt->active = 0;
+        seq_core_emit_single_note(pt->track, pt->note, pt->vel, pt->gate_ticks, pt->flags, 0U);
+    }
+
+    finish_links(0);
+    if (seq.playing) seq.total_ticks++;
+    else seq_audio_preview_clock(preview);
 }
 
 SZ_FN void seq_core_poll(void)
@@ -1581,9 +1868,5 @@ SZ_FN void seq_core_poll(void)
 
     uint32_t ticks = seq_audio_consume_ticks();
     if (ticks > 96U) ticks = 96U; /* Guard against runaway catch-up */
-    while (ticks--) {
-        if (seq.playing) {
-            process_one_tick();
-        }
-    }
+    while (ticks--) process_one_tick();
 }

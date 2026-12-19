@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 56" width="260" height="56" role="img" aria-label="SEQ-1 · M-VAVE FM-1">
+  <!-- Compact Workbench Header Logo Lockup (Obsidian + Pastel-Signal Icosa 12) -->
+  <g transform="translate(4,4)">
+    <rect width="48" height="48" rx="11" fill="#0B0E13" stroke="#2D3846" stroke-width="1.2"/>
+    <!-- Subtle back wireframe edges -->
+    <g stroke="#2D3846" stroke-width="1.15" stroke-linecap="round">
+      <line x1="24" y1="9" x2="12" y2="17"/>
+      <line x1="24" y1="9" x2="36" y2="17"/>
+      <line x1="12" y1="17" x2="12" y2="31"/>
+      <line x1="36" y1="17" x2="36" y2="31"/>
+      <line x1="12" y1="31" x2="24" y2="39"/>
+      <line x1="36" y1="31" x2="24" y2="39"/>
+      <line x1="12" y1="17" x2="36" y2="31"/>
+      <line x1="36" y1="17" x2="12" y2="31"/>
+    </g>
+    <!-- Crisp foreground icosahedron constellation edges -->
+    <g stroke="#F4F7FA" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" opacity="0.92">
+      <polygon points="24,9 36,17 31,33 17,33 12,17" fill="none" stroke="#8A99AD" stroke-width="1.05"/>
+      <line x1="24" y1="9" x2="20" y2="21"/>
+      <line x1="24" y1="9" x2="31" y2="21"/>
+      <line x1="20" y1="21" x2="31" y2="21"/>
+      <line x1="20" y1="21" x2="12" y2="31"/>
+      <line x1="31" y1="21" x2="36" y2="31"/>
+      <line x1="20" y1="21" x2="24" y2="39"/>
+      <line x1="31" y1="21" x2="24" y2="39"/>
+    </g>
+    <!-- Back nodes (dimmed) -->
+    <circle cx="12" cy="17" r="2.1" fill="#483B64"/>
+    <circle cx="36" cy="17" r="2.1" fill="#254C61"/>
+    <circle cx="12" cy="31" r="2.1" fill="#254C61"/>
+    <circle cx="36" cy="31" r="2.1" fill="#5E4B23"/>
+    <!-- Front Pastel-Signal nodes -->
+    <circle cx="24" cy="9"  r="2.9" fill="#4AE39B"/>
+    <circle cx="20" cy="21" r="3.1" fill="#54C7FC"/>
+    <circle cx="31" cy="21" r="2.9" fill="#FFBF47"/>
+    <circle cx="17" cy="33" r="2.5" fill="#B98EFF"/>
+    <circle cx="31" cy="33" r="2.5" fill="#4AE39B"/>
+    <circle cx="24" cy="39" r="2.9" fill="#B98EFF"/>
+  </g>
+
+  <!-- Wordmark + Subtitle + Micro 8-Step Signal Strip -->
+  <g transform="translate(64,0)">
+    <text x="0" y="31" font-family="'Bahnschrift', 'DIN Alternate', 'Segoe UI', system-ui, sans-serif" font-weight="800" font-size="28" letter-spacing="1.4" fill="#F4F7FA">SEQ<tspan fill="#4AE39B">-1</tspan></text>
+    <text x="1" y="45" font-family="'Segoe UI', system-ui, sans-serif" font-weight="600" font-size="9.5" letter-spacing="2.1" fill="#8A99AD">M-VAVE FM-1 WORKBENCH</text>
+    <!-- Micro step accent pills -->
+    <g transform="translate(106,17)">
+      <rect x="0"  y="0" width="9" height="4" rx="2" fill="#4AE39B"/>
+      <rect x="12" y="0" width="9" height="4" rx="2" fill="#181D26"/>
+      <rect x="24" y="0" width="9" height="4" rx="2" fill="#54C7FC"/>
+      <rect x="36" y="0" width="9" height="4" rx="2" fill="#181D26"/>
+      <rect x="48" y="0" width="9" height="4" rx="2" fill="#FFBF47"/>
+      <rect x="60" y="0" width="9" height="4" rx="2" fill="#181D26"/>
+      <rect x="72" y="0" width="9" height="4" rx="2" fill="#B98EFF"/>
+      <rect x="0"  y="8" width="9" height="4" rx="2" fill="#181D26"/>
+      <rect x="12" y="8" width="9" height="4" rx="2" fill="#222936"/>
+      <rect x="24" y="8" width="9" height="4" rx="2" fill="#181D26"/>
+      <rect x="36" y="8" width="9" height="4" rx="2" fill="#4AE39B"/>
+      <rect x="48" y="8" width="9" height="4" rx="2" fill="#181D26"/>
+      <rect x="60" y="8" width="9" height="4" rx="2" fill="#54C7FC"/>
+      <rect x="72" y="8" width="9" height="4" rx="2" fill="#222936"/>
+    </g>
+  </g>
+</svg>

@@ -1,5 +1,5 @@
 {
-  "what": "16-track polymetric MIDI sequencer for USB, BLE and DIN. Hold-step P-locks, 7 non-destructive generators (Euclid, Bells, Grammar, Schillinger, Tonnetz, Counterpoint, Reich), Tonnetz conductor, 14 MIDI FX, LFO mod matrix, M8 tables and 16 save banks.",
+  "what": "Flagship compositional MIDI sequencer packed into an FM-1: 16 polymetric tracks, P-locks, M8 tables, Tonnetz & Diatonic orchestration, 7 generators, 12 MIDI FX & LFO matrix.",
   "author": "Paolo Quaranta",
   "kinds": [
     "groove"

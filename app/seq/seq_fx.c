@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception */
-/* SEQ-1 v2.0: 14 Musical Non-Destructive MIDI FX, Punch FX, M8 Tables, 4 Cross-Mod LFOs & Cross-Track Mod. */
+/* SEQ-1 MIDI FX, Punch FX, Micro-Tables and cross-track modulation. */
 #include "seq_fx.h"
-#include "seq_core.h"
+#include "seq_cond.h"
 #include "seq_gen.h"
 #include <string.h>
 
-#define SZ_FN __attribute__((minsize))
+#define SZ_FN __attribute__((noinline, minsize))
 #define SZ_NI __attribute__((noinline, minsize))
 
 static SZ_NI int clamp_i(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -40,50 +40,54 @@ static const char *const tbl_names[SEQ_TABLES] = {
 };
 
 static const char *const fx_type_names[SEQ_FX_TYPE_COUNT] = {
-    "Off", "Transp.", "Harmony", "VoiceLd", "NegHarm",
-    "Echo", "Bounce", "Ornam.", "Strum", "Phase",
-    "Arp", "Chance", "Euclid", "Fold", "PolyRt"
+    "Off", NULL, "Chord", "VoiceLd", NULL,
+    "Echo", "Bounce", "Ornam.", "Strum", NULL,
+    "Arp", "Chance", NULL, "Fold", NULL, "NoteLen", "VelShape", "OctJump"
 };
 
 static const char *const fx_plabels[SEQ_FX_TYPE_COUNT][3] = {
     { "Param 1", "Param 2", "Param 3" },
-    { "Semis",   "Octave",  "Invert"  }, /* TRANSPOSE */
-    { "Interv.", "Level",   "Scale"   }, /* HARMONIZE */
+    { 0 },
+    { "Mode",    "Shape",   "Inv"     }, /* CHORD */
     { "Center",  "Spread",  "Smooth"  }, /* VOICE_LEAD */
-    { "Axis",    "Mix",     "Scale"   }, /* NEG_HARM */
+    { 0 },
     { "Divide",  "Repeats", "Pitch"   }, /* ECHO */
     { "Gravity", "Hits",    "Pitch"   }, /* BOUNCE */
     { "Style",   "Prob.",   "Speed"   }, /* ORNAMENT */
     { "Spread",  "Order",   "Human."  }, /* STRUM */
-    { "Bars",    "Shift",   "Cycle"   }, /* PHASE */
+    { 0 },
     { "Mode",    "Rate",    "Octave"  }, /* ARP */
     { "Prob.",   "VelHum",  "Jitter"  }, /* CHANCE */
-    { "Pulses",  "Steps",   "Rotate"  }, /* EUCLID (MASK) */
+    { 0 },
     { "Min",     "Max",     "Mode"    }, /* RANGE_FOLD */
-    { "Ratio",   "Ramp",    "Pitch"   }  /* POLY_RATCH */
+    { 0 },
+    { "Mode",    "Length",  "Floor"   },
+    { "Mode",    "Center",  "Bias"    },
+    { "Every",   "Shift",   "Phase"   }
 };
 
 static const uint8_t fx_defaults[SEQ_FX_TYPE_COUNT][3] = {
     { 0, 0, 0 },
-    { 24, 2, 0 },   /* Transp: 0st, 0oct, Off */
-    { 19, 80, 1 },  /* Harmony: +7st, 80%, Scale */
+    { 0 },
+    { 1, SEQ_CHORD_MAJOR, 0 },
     { 60, 0, 1 },   /* VoiceLd: C4, Close, Smooth */
-    { 0, 100, 1 },  /* NegHarm: Key, 100%, Snap */
+    { 0 },
     { 2, 3, 12 },   /* Echo: 1/8., 3 reps, 0st */
     { 0, 5, 7 },    /* Bounce: Accel, 5 hits, 0st */
     { 0, 60, 4 },   /* Ornament: Grace, 60%, 4tk */
     { 4, 0, 15 },   /* Strum: 4tk, Up, 15% */
-    { 2, 6, 8 },    /* Phase: 2b, 6tk, 8x */
+    { 0 },
     { 0, 1, 1 },    /* Arp: Up, 1/16, 1oct */
     { 85, 25, 3 },  /* Chance: 85%, 25% vel, 3tk */
-    { 5, 8, 0 },    /* Euclid: E(5,8) rot 0 */
+    { 0 },
     { 36, 84, 0 },  /* Fold: C2..C6, Fold */
-    { 0, 2, 12 }    /* PolyRt: 3:2, Decresc, 0st */
+    { 0 },
+    { 0, 75, 2 },
+    { 0, 80, 32 },
+    { 0, 0, 0 }
 };
 
 static const uint8_t     echo_div_ticks[6] = { 24, 36, 48, 72, 96, 32 };
-static const uint8_t     poly_ratio_num[6]   = { 3, 5, 7, 5, 7, 3 };
-static const uint8_t     poly_ratio_den[6]   = { 2, 4, 4, 2, 8, 4 };
 static const char *const punch_names[8] = {
     "Rep 1/16", "Rep 1/32", "Half", "Double", "Oct +1", "Oct -1", "Echo+", "Drop"
 };
@@ -93,7 +97,7 @@ static const char *const lfo_wave_names[SEQ_LFO_WAVE_COUNT] = {
 static const char *const lfo_rate_names[SEQ_LFO_RATE_COUNT] = {
     "1/32", "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bar", "4 Bar", "8 Bar", "16 Bar"
 };
-static const uint16_t lfo_rate_inc[SEQ_LFO_RATE_COUNT] = {
+const uint16_t seq_lfo_rate_inc[SEQ_LFO_RATE_COUNT] = {
     5461, 2731, 1365, 683, 341, 171, 85, 43, 21, 11
 };
 static const char *const lfo_dest_names[SEQ_LFO_DEST_COUNT] = {
@@ -107,21 +111,58 @@ const char *seq_aux_op_name(uint8_t op)     { return aux_op_names[op < SEQ_AUX_C
 const char *seq_aux_short_tag(uint8_t op)   { return aux_tags[op < SEQ_AUX_COUNT ? op : 0]; }
 const char *seq_tbl_cmd_name(uint8_t cmd)   { return tbl_cmd_names[cmd < SEQ_TBL_CMD_COUNT ? cmd : 0]; }
 const char *seq_tbl_name(uint8_t idx)       { return tbl_names[idx < SEQ_TABLES ? idx : 0]; }
-const char *seq_fx_type_name(uint8_t type)  { return fx_type_names[type < SEQ_FX_TYPE_COUNT ? type : 0]; }
+uint8_t seq_fx_type_enabled(uint8_t type)
+{
+    return type < SEQ_FX_TYPE_COUNT && fx_type_names[type] != NULL;
+}
+
+const char *seq_fx_type_name(uint8_t type)
+{
+    return fx_type_names[seq_fx_type_enabled(type) ? type : 0];
+}
+
+SZ_FN uint8_t seq_fx_next_type(uint8_t type, int delta)
+{
+    if (!seq_fx_type_enabled(type)) type = 0;
+    int dir = delta < 0 ? -1 : 1;
+    while (delta) {
+        if ((dir < 0 && !type) || (dir > 0 && type == SEQ_FX_TYPE_COUNT - 1)) break;
+        do { type += dir; } while (!seq_fx_type_enabled(type));
+        delta -= dir;
+    }
+    return type;
+}
 const char *seq_punch_name(uint8_t idx)     { return punch_names[idx & 7U]; }
 const char *seq_lfo_wave_name(uint8_t w)    { return lfo_wave_names[w < SEQ_LFO_WAVE_COUNT ? w : 0]; }
 const char *seq_lfo_rate_name(uint8_t r)    { return lfo_rate_names[r < SEQ_LFO_RATE_COUNT ? r : 0]; }
 const char *seq_lfo_dest_name(uint8_t d)    { return lfo_dest_names[d < SEQ_LFO_DEST_COUNT ? d : 0]; }
 
-SZ_FN const char *seq_fx_param_label(uint8_t type, uint8_t idx)
+SZ_FN const char *seq_fx_param_label(const seq_fx_slot_t *s, uint8_t idx)
 {
-    if (type >= SEQ_FX_TYPE_COUNT || idx >= 3U) return "";
-    return fx_plabels[type][idx];
+    if (!seq_fx_type_enabled(s->type) || idx >= 3U) return "";
+    if (s->type == SEQ_FX_CHORD && !s->p1 && idx == 2) return "Level";
+    if (s->type == SEQ_FX_LENGTH && s->p1 == SEQ_LENGTH_HOLD && idx)
+        return idx == 1 ? "Beats" : "Link";
+    return fx_plabels[s->type][idx];
+}
+
+/* Resolve on the actual attack, including delayed notes. Arp owns its
+ * own output gates. The last NoteLen slot decides whether Hold is active. */
+SZ_FN const seq_fx_slot_t *seq_fx_hold(uint8_t track)
+{
+    const seq_pattern_t *p = seq_track_pat(track);
+    const seq_fx_slot_t *length = NULL;
+    if (p->fx_bypass) return NULL;
+    for (unsigned i = 0; i < SEQ_FX_SLOTS; ++i) {
+        if (p->fx[i].type == SEQ_FX_ARP) return NULL;
+        if (p->fx[i].type == SEQ_FX_LENGTH) length = &p->fx[i];
+    }
+    return length && length->p1 == SEQ_LENGTH_HOLD ? length : NULL;
 }
 
 SZ_FN void seq_fx_set_type(seq_fx_slot_t *s, uint8_t new_type)
 {
-    if (new_type >= SEQ_FX_TYPE_COUNT) new_type = SEQ_FX_OFF;
+    if (!seq_fx_type_enabled(new_type)) new_type = SEQ_FX_OFF;
     s->type = new_type;
     s->p1 = fx_defaults[new_type][0];
     s->p2 = fx_defaults[new_type][1];
@@ -129,94 +170,137 @@ SZ_FN void seq_fx_set_type(seq_fx_slot_t *s, uint8_t new_type)
 }
 
 static const uint8_t fx_lim[SEQ_FX_TYPE_COUNT - 1][3][3] = {
-    { {  0,  48, 1 }, {  0,   4, 1 }, { 0,   1, 0 } }, /* TRANSPOSE */
-    { {  0,  24, 1 }, { 20, 120, 5 }, { 0,   1, 0 } }, /* HARMONIZE */
-    { { 36,  84, 1 }, {  0,   2, 1 }, { 0,   1, 0 } }, /* VOICE_LEAD */
-    { {  0,   2, 1 }, {  0, 100, 5 }, { 0,   1, 0 } }, /* NEG_HARM */
+    { {0} },
+    { {  0,   2, 1 }, {  0, SEQ_CHORD_COUNT - 1, 1 }, { 0,   3, 1 } }, /* CHORD */
+    { { 36,  84, 1 }, {  0,   2, 1 }, { 0,   2, 1 } }, /* VOICE_LEAD */
+    { {0} },
     { {  0,   5, 1 }, {  1,   6, 1 }, { 0,  24, 1 } }, /* ECHO */
     { {  0,   1, 0 }, {  2,   7, 1 }, { 0,  14, 1 } }, /* BOUNCE */
     { {  0,   3, 1 }, { 10, 100, 5 }, { 2,   8, 1 } }, /* ORNAMENT */
     { {  0,  12, 1 }, {  0,   2, 1 }, { 0, 100, 5 } }, /* STRUM */
-    { {  1,   8, 1 }, {  1,  24, 1 }, { 1,  16, 1 } }, /* PHASE */
+    { {0} },
     { {  0,   4, 1 }, {  0,   3, 1 }, { 1,   3, 1 } }, /* ARP */
     { { 10, 100, 5 }, {  0, 100, 5 }, { 0,  10, 1 } }, /* CHANCE */
-    { {  1,  16, 1 }, {  2,  16, 1 }, { 0,  15, 1 } }, /* MASK */
+    { {0} },
     { { 12, 120, 1 }, { 12, 120, 1 }, { 0,   1, 0 } }, /* RANGE_FOLD */
-    { {  0,   5, 1 }, {  0,   2, 1 }, { 0,  24, 1 } }  /* POLY_RATCH */
+    { {0} },
+    { {  0,   2, 1 }, {  5, 200, 5 }, { 2,  48, 1 } },
+    { {  0,   3, 1 }, {  1, 127, 1 }, { 0,  64, 1 } },
+    { {  0,   3, 1 }, {  0,   3, 1 }, { 0,   3, 1 } }
 };
 
 SZ_FN void seq_fx_edit_param(seq_fx_slot_t *s, uint8_t idx, int delta)
 {
-    if (!delta || s->type == SEQ_FX_OFF || s->type >= SEQ_FX_TYPE_COUNT || idx >= 3U) return;
+    if (!delta || s->type == SEQ_FX_OFF || !seq_fx_type_enabled(s->type) || idx >= 3U) return;
     uint8_t *p = (idx == 0U) ? &s->p1 : (idx == 1U ? &s->p2 : &s->p3);
     const uint8_t *l = fx_lim[s->type - 1U][idx];
+    if (s->type == SEQ_FX_LENGTH) {
+        if (!idx) {
+            uint8_t mode = clamp_i(s->p1 + delta, SEQ_LENGTH_SCALE, SEQ_LENGTH_HOLD);
+            if (mode == s->p1) return;
+            if (mode == SEQ_LENGTH_HOLD) { s->p2 = 4; s->p3 = 1; }
+            else {
+                if (s->p1 == SEQ_LENGTH_HOLD) s->p3 = 2;
+                s->p2 = mode == SEQ_LENGTH_FIXED ? 12 : 100;
+            }
+            s->p1 = mode;
+            return;
+        }
+        if (s->p1 == SEQ_LENGTH_HOLD) {
+            *p = idx == 1 ? clamp_i(*p + delta, 1, 16) : clamp_i(*p + delta, 0, 3);
+            return;
+        }
+        if (idx == 1 && s->p1) { *p = clamp_i(*p + delta, 2, 192); return; }
+    }
+    if (s->type == SEQ_FX_CHORD) {
+        if (!idx) {
+            uint8_t mode = clamp_i(s->p1 + delta, 0, 2);
+            if (mode != s->p1) {
+                s->p1 = mode;
+                s->p2 = mode ? SEQ_CHORD_MAJOR : 19;
+                s->p3 = mode ? 0 : 80;
+            }
+            return;
+        }
+        if (idx == 1 && s->p1 == 2) return;
+        if (!s->p1) {
+            *p = idx == 1 ? clamp_i(*p + delta, 0, 24) : clamp_i(*p + 5 * delta, 20, 120);
+            return;
+        }
+    }
     if (l[2] == 0U) {
         *p = (delta > 0) ? 1U : 0U;
         return;
     }
     int lo = (int)l[0], hi = (int)l[1];
-    if (s->type == SEQ_FX_MASK && idx == 0U) hi = (int)(s->p2 ? s->p2 : 16U);
-    else if (s->type == SEQ_FX_RANGE_FOLD) {
+    if (s->type == SEQ_FX_RANGE_FOLD) {
         if (idx == 0U) hi = (int)s->p2 - 6;
         else if (idx == 1U) lo = (int)s->p1 + 6;
     }
     *p = (uint8_t)clamp_i((int)*p + delta * (int)l[2], lo, hi);
-    if (s->type == SEQ_FX_MASK && idx == 1U && s->p1 > s->p2) s->p1 = s->p2;
 }
 
-/* Compact table-driven formatter for all 14 FX x 3 params (replaces huge switch). */
+/* Compact table-driven formatter for FX parameters (replaces huge switch). */
 enum {
     FXF_S = 0, FXF_U, FXF_PCT, FXF_T, FXF_B, FXF_X, FXF_OCT, FXF_NOTE, FXF_ENUM
 };
-typedef struct { uint8_t kind; int8_t a; uint8_t b; uint8_t c; } fx_pfmt_t;
+typedef struct { uint8_t kind; int8_t a; uint8_t b; } fx_pfmt_t;
 
-SZ_NI void seq_fx_param_value(const seq_fx_slot_t *s, uint8_t idx, char *buf, unsigned *pct)
+SZ_NI void seq_fx_param_value(const seq_fx_slot_t *s, uint8_t idx, char *buf)
 {
     static const char *const enums[] = {
-        "Off","On", "Chrom","Scale", "Close","Drop2","Open", "Fixed","Auto",
-        "Key","Bartok","Trit.", "Raw","Snap", "1/16","1/16.","1/8","1/8.","1/4","1/8T",
+        NULL,NULL, "Close","Drop2","Open", "Fixed","Auto","Pivot",
+        NULL,NULL,NULL, NULL,NULL, "1/16","1/16.","1/8","1/8.","1/4","1/8T",
         "Accel","Ritard", "Grace","Mord.","Trill","Slide", "Up","Down","Alt",
         "Up","Down","UpDn","Conv","Rand", "1/8","1/16","1/16T","1/32",
-        "Fold","Clamp", "3:2","5:4","7:4","5:2","7:8","3:4", "Flat","Up","Down"
+        "Fold","Clamp", NULL,NULL,NULL,NULL,NULL,NULL, NULL,NULL,NULL,
+        "Interv","Fixed","Follow", "Scale","Fixed","Hold", "Comp","Expand","Invert","Fixed",
+        "2","3","4","Ping", "+12","-12","+/-12","+7", "Rehit","Tie","Legato","Slide"
     };
     static const fx_pfmt_t tbl[SEQ_FX_TYPE_COUNT - 1][3] = {
-        /* TRANSP  */ { {FXF_S,   -24, 48, 0}, {FXF_S,  -2,  4, 0}, {FXF_ENUM, 0,  2, 100} },
-        /* HARM    */ { {FXF_S,   -12, 24, 0}, {FXF_PCT, 20, 0, 0}, {FXF_ENUM, 2,  2, 100} },
-        /* VLEAD   */ { {FXF_NOTE, 36, 48, 0}, {FXF_ENUM, 4, 3, 50},{FXF_ENUM, 7,  2, 100} },
-        /* NEGHARM */ { {FXF_ENUM,  9,  3,50}, {FXF_PCT,  0, 0, 0}, {FXF_ENUM,12,  2, 100} },
-        /* ECHO    */ { {FXF_ENUM, 14,  6,20}, {FXF_U,    0, 6, 0}, {FXF_S,   -12, 24,  0} },
-        /* BOUNCE  */ { {FXF_ENUM, 20,  2,75}, {FXF_U,    2, 5, 0}, {FXF_S,    -7, 14,  0} },
-        /* ORNAM   */ { {FXF_ENUM, 22,  4,33}, {FXF_PCT,  0, 0, 0}, {FXF_T,     2,  6,  0} },
-        /* STRUM   */ { {FXF_T,     0, 12, 0}, {FXF_ENUM,26, 3,50}, {FXF_PCT,   0,  0,  0} },
-        /* PHASE   */ { {FXF_B,     0,  8, 0}, {FXF_T,    0,24, 0}, {FXF_X,     0, 16,  0} },
-        /* ARP     */ { {FXF_ENUM, 29,  5,25}, {FXF_ENUM,34, 4,33}, {FXF_OCT,   1,  2,  0} },
-        /* CHANCE  */ { {FXF_PCT,   0,  0, 0}, {FXF_PCT,  0, 0, 0}, {FXF_T,     0, 10,  0} },
-        /* MASK    */ { {FXF_U,     0,  0, 0}, {FXF_U,    0,16, 0}, {FXF_U,     0, 15,  0} },
-        /* RANGE   */ { {FXF_NOTE,  0,120, 0}, {FXF_NOTE, 0,120,0}, {FXF_ENUM, 38,  2,100} },
-        /* POLYRAT */ { {FXF_ENUM, 40,  6,20}, {FXF_ENUM,46, 3,50}, {FXF_S,   -12, 24,  0} }
+        { {0} },
+        /* CHORD   */ { {FXF_ENUM, 48, 3}, {FXF_S,  -12,24}, {FXF_U,     0,  3} },
+        /* VLEAD   */ { {FXF_NOTE, 36, 48}, {FXF_ENUM, 2, 3},{FXF_ENUM,5,  3} },
+        { {0} },
+        /* ECHO    */ { {FXF_ENUM, 13,  6}, {FXF_U,    0, 6}, {FXF_S,   -12, 24} },
+        /* BOUNCE  */ { {FXF_ENUM, 19,  2}, {FXF_U,    2, 5}, {FXF_S,    -7, 14} },
+        /* ORNAM   */ { {FXF_ENUM, 21,  4}, {FXF_PCT,  0, 0}, {FXF_T,     2,  6} },
+        /* STRUM   */ { {FXF_T,     0, 12}, {FXF_ENUM,25, 3}, {FXF_PCT,   0,  0} },
+        { {0} },
+        /* ARP     */ { {FXF_ENUM, 28,  5}, {FXF_ENUM,33, 4}, {FXF_OCT,   1,  2} },
+        /* CHANCE  */ { {FXF_PCT,   0,  0}, {FXF_PCT,  0, 0}, {FXF_T,     0, 10} },
+        { {0} },
+        /* RANGE   */ { {FXF_NOTE,  0,120}, {FXF_NOTE, 0,120}, {FXF_ENUM, 37,  2} },
+        { {0} },
+        /* LENGTH  */ { {FXF_ENUM, 51, 3}, {FXF_T,    0,192}, {FXF_T,     2, 46} },
+        /* VELOCITY*/ { {FXF_ENUM, 54, 4}, {FXF_U,    0,127}, {FXF_S,   -32, 64} },
+        /* JUMP    */ { {FXF_ENUM, 58, 4}, {FXF_ENUM,62, 4}, {FXF_U,     0,  3} }
     };
     static const char *const sufs[6] = { "", "%", "t", "b", "x", " Oct" };
 
-    buf[0] = '-'; buf[1] = '-'; buf[2] = '\0'; *pct = 0;
-    if (s->type == SEQ_FX_OFF || s->type >= SEQ_FX_TYPE_COUNT || idx >= 3U) return;
+    buf[0] = '-'; buf[1] = '-'; buf[2] = '\0';
+    if (s->type == SEQ_FX_OFF || !seq_fx_type_enabled(s->type) || idx >= 3U) return;
     uint8_t v = (idx == 0U) ? s->p1 : (idx == 1U) ? s->p2 : s->p3;
     const fx_pfmt_t *f = &tbl[s->type - 1U][idx];
-    if (f->kind == FXF_S) {
+    if (s->type == SEQ_FX_LENGTH && s->p1 == SEQ_LENGTH_HOLD && idx) {
+        static const fx_pfmt_t hold[] = {{FXF_U, 1, 15}, {FXF_ENUM, 66, 4}};
+        f = &hold[idx - 1];
+    }
+    if (s->type == SEQ_FX_CHORD && idx == 1 && s->p1) {
+        strcpy(buf, s->p1 == 2 ? "SEL" : seq_chord_name(v));
+    } else if (!s->p1 && ((s->type == SEQ_FX_LENGTH && idx == 1) || (s->type == SEQ_FX_CHORD && idx == 2))) {
+        fmt_u(buf, v);
+        strcat(buf, "%");
+    } else if (f->kind == FXF_S) {
         fmt_s(buf, (int)v + f->a);
-        *pct = f->b ? (unsigned)v * 100U / f->b : 0U;
     } else if (f->kind == FXF_NOTE) {
         seq_note_name(v, buf);
-        *pct = (v > (uint8_t)f->a) ? (unsigned)(v - (uint8_t)f->a) * 100U / f->b : 0U;
     } else if (f->kind == FXF_ENUM) {
         uint8_t k = v % f->b;
         strcpy(buf, enums[(uint8_t)f->a + k]);
-        *pct = (f->c == 75U) ? (k ? 100U : 25U) : (unsigned)k * f->c;
     } else {
         fmt_u(buf, v);
         strcat(buf, sufs[f->kind - FXF_U]);
-        if (f->kind == FXF_PCT) *pct = (v > (uint8_t)f->a) ? (unsigned)(v - (uint8_t)f->a) : 0U;
-        else if (f->b == 0U) *pct = s->p2 ? (unsigned)v * 100U / s->p2 : 0U;
-        else *pct = (v > (uint8_t)f->a) ? (unsigned)(v - (uint8_t)f->a) * 100U / f->b : 0U;
     }
 }
 
@@ -278,7 +362,7 @@ SZ_FN void seq_fx_init_tables(void)
 
 /* ==================== 4 CROSS-MODULATABLE TRACK LFOs ==================== */
 
-static const int8_t sine32[32] = {
+const int8_t seq_sine32[32] = {
       0,  12,  24,  35,  45,  53,  59,  62,
      63,  62,  59,  53,  45,  35,  24,  12,
       0, -12, -24, -35, -45, -53, -59, -62,
@@ -289,7 +373,7 @@ SZ_FN int8_t seq_lfo_eval_wave(uint8_t wave, uint16_t phase, int8_t sh_val, int8
 {
     uint8_t p8 = (uint8_t)(phase >> 8);
     switch (wave) {
-    case SEQ_LFO_SINE:   return sine32[phase >> 11];
+    case SEQ_LFO_SINE:   return seq_sine32[phase >> 11];
     case SEQ_LFO_TRI:    return (p8 < 128U) ? (int8_t)(p8 - 64) : (int8_t)(191 - p8);
     case SEQ_LFO_SAW_UP: return (int8_t)((int)(p8 >> 1) - 64);
     case SEQ_LFO_SAW_DN: return (int8_t)(63 - (int)(p8 >> 1));
@@ -313,17 +397,15 @@ SZ_FN int8_t seq_lfo_eval_wave(uint8_t wave, uint16_t phase, int8_t sh_val, int8
     }
 }
 
+SZ_FN void seq_fx_reset_track_lfos(uint8_t track)
+{
+    for (unsigned l = 0; l < SEQ_LFO_COUNT; ++l)
+        seq.tracks[track].lfo_rt[l] = (seq_lfo_rt_t){ .last_cc = 255U };
+}
+
 SZ_FN void seq_fx_reset_lfos(void)
 {
-    for (uint8_t t = 0; t < SEQ_TRACKS; ++t) {
-        for (uint8_t l = 0; l < SEQ_LFO_COUNT; ++l) {
-            seq.tracks[t].lfo_rt[l].phase = 0;
-            seq.tracks[t].lfo_rt[l].value = 0;
-            seq.tracks[t].lfo_rt[l].sh_val = 0;
-            seq.tracks[t].lfo_rt[l].prev_sh = 0;
-            seq.tracks[t].lfo_rt[l].last_cc = 255U;
-        }
-    }
+    for (unsigned t = 0; t < SEQ_TRACKS; ++t) seq_fx_reset_track_lfos(t);
 }
 
 /* Read normalized Cross-Track Mod source signal (-64..+63) from a track. */
@@ -377,29 +459,34 @@ SZ_FN void seq_fx_tick_lfos(void)
             }
 
             int eff_depth = clamp_i((int)lc->depth + (mod_d * 3) / 4, 0, 100);
+            rt->depth = eff_depth;
             if (eff_depth == 0 && lc->depth == 0U) {
                 rt->value = 0;
+                rt->increment = 0;
                 continue;
             }
 
-            uint16_t base_inc = lfo_rate_inc[lc->rate < SEQ_LFO_RATE_COUNT ? lc->rate : 4U];
+            uint16_t base_inc = seq_lfo_rate_inc[lc->rate < SEQ_LFO_RATE_COUNT ? lc->rate : 4U];
             int scale = clamp_i(64 + mod_r, 8, 192);
             uint32_t inc32 = ((uint32_t)base_inc * (uint32_t)scale) >> 6;
             if (inc32 < 4U) inc32 = 4U;
             if (inc32 > 16384U) inc32 = 16384U;
 
             uint16_t prev_ph = rt->phase;
-            rt->phase = (uint16_t)(rt->phase + (uint16_t)inc32);
+            rt->rate = lc->rate;
+            rt->increment = (uint16_t)inc32;
+            rt->phase = (uint16_t)(rt->phase + rt->increment);
             if (rt->phase < prev_ph) {
-                rt->prev_sh = rt->sh_val;
-                rt->sh_val = (int8_t)((int)(fx_rng() & 127U) - 64);
+                rt->head = (rt->head - 1U) & 31U;
+                rt->held[rt->head] = (int8_t)((int)(fx_rng() & 127U) - 64);
             }
 
-            int8_t raw = seq_lfo_eval_wave(lc->wave, rt->phase, rt->sh_val, rt->prev_sh);
+            int8_t raw = seq_lfo_eval_wave(lc->wave, rt->phase, rt->held[rt->head],
+                                          rt->held[(rt->head + 1U) & 31U]);
             int scaled = ((int)raw * eff_depth) / 100;
             rt->value = (int8_t)clamp_i(scaled, -64, 63);
 
-            if ((seq.total_ticks & 1U) == 0U && !tr->muted && lc->dest <= SEQ_LFO_AFTERTOUCH) {
+            if ((seq.total_ticks & 1U) == 0U && (seq.audible_mask & (1U << t)) && lc->dest <= SEQ_LFO_AFTERTOUCH) {
                 uint8_t out_v = (uint8_t)clamp_i(64 + scaled, 0, 127);
                 if (out_v != rt->last_cc) {
                     rt->last_cc = out_v;
@@ -411,20 +498,37 @@ SZ_FN void seq_fx_tick_lfos(void)
     }
 }
 
-/* ==================== 14 MUSICAL NON-DESTRUCTIVE MIDI FX PIPELINE ==================== */
+/* ==================== MUSICAL NON-DESTRUCTIVE MIDI FX PIPELINE ==================== */
 
-static SZ_NI void fx_emit(uint8_t trk, uint8_t n, uint8_t v, uint8_t g, uint16_t d, uint8_t tie, uint8_t acc)
+/* Secondary notes inherit the pitch decision, never the source articulation. */
+static SZ_FN void secondary_note(uint8_t track, uint8_t flags, uint8_t note,
+                                 uint8_t vel, uint8_t gate, uint16_t delay)
 {
-    if (d == 0U) seq_core_emit_single_note(trk, n, v, g, tie, acc);
-    else seq_core_schedule_fx_note(trk, n, v, g, d);
+    seq_core_emit_single_note(track, note, vel, gate, flags & SEQ_EVENT_HARMONY, delay);
 }
 
-SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, uint8_t vel,
-                               uint8_t chord_inv, uint8_t gate_ticks, uint8_t tie, uint8_t accent)
+SZ_FN void seq_fx_process_step(uint8_t track, uint8_t note, uint8_t vel,
+                               uint8_t chord_inv, uint8_t gate_ticks, uint8_t flags)
 {
     seq_track_t *tr = &seq.tracks[track];
     seq_pattern_t *p = seq_track_pat(track);
     uint16_t extra_delay = 0;
+
+    /* Arp supplies the base gate, so NoteLen and gate modulation work in any slot. */
+    const seq_fx_slot_t *arp = NULL;
+    unsigned arp_ticks = 0;
+    if (!p->fx_bypass) {
+        for (unsigned s = 0; s < SEQ_FX_SLOTS; ++s)
+            if (p->fx[s].type == SEQ_FX_ARP) arp = &p->fx[s];
+        if (arp) {
+            static const uint8_t rates[4] = { 48, 24, 16, 12 };
+            arp_ticks = rates[arp->p2 & 3U];
+            gate_ticks = arp_ticks - 4U;
+        }
+    }
+
+    if ((flags & (SEQ_TRIG_ACTIVE | SEQ_EVENT_REPEAT)) == SEQ_TRIG_ACTIVE)
+        tr->jump_phase = (tr->jump_phase + 1) % 24;
 
     /* 1) Stacked modulation from 4 Track LFOs + Cross-Track Mod Matrix + Energy Conductor! */
     int lfo_gate = 0, lfo_prob = 0, lfo_pitch = 0, lfo_vel = 0, lfo_micro = 0;
@@ -456,12 +560,12 @@ SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, ui
         }
     }
 
-    /* Global Energy Conductor (SEL 2/3) scales velocity & probability on follower tracks! */
-    if ((seq.energy.follow_mask & (1U << track)) && seq.energy.curve > 0U) {
-        int ed = (int)seq.energy.live_level - 50; /* -50..+50 */
-        lfo_vel += (ed * 3) / 4;
-        if (ed < -10) { lfo_prob += ed; has_prob = 1U; }
-    }
+    if (seq.cadence_live == CAD_LIFT) lfo_vel += 24;
+    int energy = seq_energy_delta(track);
+    lfo_vel += (energy * 3) / 4;
+    /* Scale the source gate before LFO modulation and NoteLen. Fixed,
+     * Hold and step articulations still own their release deadlines. */
+    if (energy) gate_ticks = clamp_i((gate_ticks * (100 + energy) + 50) / 100, 2, 255);
 
     if (has_prob) {
         int thr = clamp_i(75 + lfo_prob, 5, 100);
@@ -482,51 +586,80 @@ SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, ui
 
     /* Expand chord into working note list (up to 8 voices). */
     uint8_t notes[8], vels[8];
-    uint8_t cnt = seq_chord_notes(note, chord_inv, notes);
+    uint8_t role = seq_role(track);
+    if (!role && (flags & SEQ_TRIG_ACTIVE) && p->gen.engine == SEQ_GEN_TONNETZ && p->gen.submode == 1U)
+        role = ROLE_CHORD;
+    if (role) flags |= SEQ_EVENT_HARMONY;
+    if (role && role != ROLE_CHORD) {
+        note = seq_harmony_pitch(note, role);
+        if (role != ROLE_SCALE) chord_inv = 0;
+    }
+    uint8_t cnt = role == ROLE_CHORD ? seq_harmony_notes(note, (chord_inv >> 4) & 3, notes)
+                                     : seq_chord_notes(note, chord_inv, notes);
     for (uint8_t i = 0; i < cnt; ++i) vels[i] = vel;
 
     uint8_t strum_ticks = 0, strum_dir = 0, human_pct = 0, jitter_tk = 0;
     uint8_t echo_reps = 0, echo_div = 2; int8_t echo_pitch = 0;
     uint8_t bounce_cnt = 0, bounce_rit = 0; int8_t bounce_pitch = 0;
     uint8_t orn_style = 255U, orn_spd = 4;
-    uint8_t arp_on = 0, arp_mode = 0, arp_rate = 1, arp_oct = 1;
-    uint8_t poly_on = 0, poly_idx = 0, poly_ramp = 0; int8_t poly_pitch = 0;
 
     /* 3) Evaluate all 3 serial non-destructive MIDI FX slots! */
     if (!p->fx_bypass) {
         for (uint8_t s = 0; s < SEQ_FX_SLOTS; ++s) {
             const seq_fx_slot_t *fx = &p->fx[s];
             switch (fx->type) {
-            case SEQ_FX_MASK: /* Live Euclidean Gate */
-                if (!seq_gen_euclid_hit(step_idx, fx->p1, fx->p2 >= 2U ? fx->p2 : 8U, fx->p3)) return;
+            case SEQ_FX_CHORD: {
+                /* Replace the voicing once, even after Divisi or a step chord. */
+                if (fx->p1 == 2 && !seq.conduct.engine) break;
+                uint8_t root = notes[0], inv = fx->p3 & 3;
+                if (fx->p1 == 2) {
+                    cnt = seq_harmony_notes(root, inv, notes);
+                    flags |= SEQ_EVENT_HARMONY;
+                } else if (fx->p1 == 1) {
+                    cnt = seq_chord_notes(root, seq_chord_pack(fx->p2, inv), notes);
+                } else {
+                    notes[1] = clamp_i((int)root + fx->p2 - 12, 0, 127);
+                    vels[1] = clamp_i(vels[0] * fx->p3 / 100, 1, 127);
+                    cnt = 2;
+                    break;
+                }
+                for (uint8_t i = 1; i < cnt; ++i) vels[i] = vels[0];
                 break;
+            }
+            case SEQ_FX_LENGTH: {
+                if (fx->p1 == SEQ_LENGTH_HOLD) break;
+                int ticks = fx->p1 ? fx->p2 : gate_ticks * fx->p2 / 100;
+                gate_ticks = clamp_i(ticks, fx->p3 < 2 ? 2 : fx->p3, 255);
+                break;
+            }
+            case SEQ_FX_VELOCITY:
+                for (uint8_t i = 0; i < cnt; ++i) {
+                    int v = vels[i], center = fx->p2;
+                    if (fx->p1 == 0) v = (v + center) / 2;
+                    else if (fx->p1 == 1) v = 2 * v - center;
+                    else if (fx->p1 == 2) v = 2 * center - v;
+                    else v = center;
+                    vels[i] = clamp_i(v + fx->p3 - 32, 1, 127);
+                }
+                break;
+            case SEQ_FX_JUMP: {
+                unsigned pos = tr->jump_phase + fx->p3;
+                unsigned period = fx->p1 == 3 ? 1 : 2 + fx->p1;
+                if (pos % period) break;
+                int shift = fx->p2 == 3 ? 7 : fx->p2 == 1 ? -12 : 12;
+                if ((fx->p2 == 2 || fx->p1 == 3) && !(pos / period & 1)) shift = -shift;
+                for (uint8_t i = 0; i < cnt; ++i) notes[i] = clamp_i(notes[i] + shift, 0, 127);
+                break;
+            }
             case SEQ_FX_CHANCE:
                 if (fx->p1 < 100U && (int)(fx_rng() % 100U) >= (int)fx->p1) return;
                 if (fx->p2 > human_pct) human_pct = fx->p2;
                 if (fx->p3 > jitter_tk) jitter_tk = fx->p3;
                 break;
-            case SEQ_FX_TRANSPOSE: {
-                int shift = ((int)fx->p1 - 24) + ((int)fx->p2 - 2) * 12;
-                int pivot = 60 + (int)seq.global_root;
-                for (uint8_t i = 0; i < cnt; ++i) {
-                    int n = (int)notes[i];
-                    if (fx->p3) n = pivot * 2 - n;
-                    notes[i] = (uint8_t)clamp_i(n + shift, 0, 127);
-                }
-                break;
-            }
-            case SEQ_FX_HARMONIZE: {
-                int iv = (int)fx->p1 - 12;
-                uint8_t hvel = (uint8_t)clamp_i(((int)vel * (int)fx->p2) / 100, 1, 127);
-                uint8_t base_cnt = cnt;
-                for (uint8_t i = 0; i < base_cnt && cnt < 8U; ++i) {
-                    int hn = clamp_i((int)notes[i] + iv, 0, 127);
-                    if (fx->p3) hn = seq_quantize_note((uint8_t)hn, seq.global_root, seq.global_scale);
-                    notes[cnt] = (uint8_t)hn; vels[cnt] = hvel; ++cnt;
-                }
-                break;
-            }
             case SEQ_FX_VOICE_LEAD: {
+                uint8_t pivot = fx->p3 == 2 && (flags & SEQ_TRIG_ACTIVE);
+                if (pivot && !(flags & (SEQ_TRIG_ART | SEQ_EVENT_SHORT)) && !seq_fx_hold(track))
+                    flags |= SEQ_TRIG_LEGATO | SEQ_EVENT_SHORT;
                 int center = (fx->p3 && tr->voice_lead_center >= 36U && tr->voice_lead_center <= 84U)
                              ? (int)tr->voice_lead_center : (int)fx->p1;
                 int sum = 0;
@@ -536,29 +669,17 @@ SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, ui
                     while (center - n > 6 && n <= 115) n += 12;
                     if (fx->p2 == 1U && i == 1U && n >= 12) n -= 12; /* Drop-2 */
                     else if (fx->p2 == 2U && (i & 1U) && n <= 115) n += 12; /* Open spread */
+                    if (pivot) for (unsigned j = 0; j < SEQ_MAX_ACTIVE_NOTES; ++j) {
+                        const seq_active_note_t *held = &seq.active_notes[j];
+                        if (held->active && held->track == track && held->link && held->note % 12 == n % 12) {
+                            n = held->note;
+                            break;
+                        }
+                    }
                     notes[i] = (uint8_t)clamp_i(n, 12, 120);
                     sum += notes[i];
                 }
                 if (cnt > 0U) tr->voice_lead_center = (uint8_t)((center * 3 + sum / (int)cnt) / 4);
-                break;
-            }
-            case SEQ_FX_NEG_HARM: {
-                if (fx->p2 < 100U && (int)(fx_rng() % 100U) >= (int)fx->p2) break;
-                int root = (int)seq.global_root;
-                for (uint8_t i = 0; i < cnt; ++i) {
-                    int n = (int)notes[i];
-                    int oct = (n / 12) * 12;
-                    int pc = n % 12;
-                    int npc;
-                    if (fx->p1 == 0U)      npc = (2 * root + 7 - pc + 24) % 12; /* Levy Negative Harmony (tonic-dominant axis!) */
-                    else if (fx->p1 == 1U) npc = (pc + 3 * ((i & 1U) ? 1 : 3)) % 12; /* Bartok Minor-3rd Axis */
-                    else                   npc = (pc + 6) % 12; /* Tritone Axis */
-                    int res = oct + npc;
-                    while (res - n > 6 && res >= 12) res -= 12;
-                    while (n - res > 6 && res <= 115) res += 12;
-                    if (fx->p3) res = seq_quantize_note((uint8_t)clamp_i(res, 0, 127), seq.global_root, seq.global_scale);
-                    notes[i] = (uint8_t)clamp_i(res, 0, 127);
-                }
                 break;
             }
             case SEQ_FX_RANGE_FOLD: {
@@ -590,21 +711,6 @@ SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, ui
             case SEQ_FX_ORNAMENT:
                 if ((int)(fx_rng() % 100U) < (int)fx->p2) { orn_style = fx->p1 & 3U; orn_spd = fx->p3; }
                 break;
-            case SEQ_FX_ARP:
-                arp_on = 1U; arp_mode = fx->p1 % 5U; arp_rate = fx->p2 & 3U; arp_oct = fx->p3 ? fx->p3 : 1U;
-                break;
-            case SEQ_FX_POLY_RATCH:
-                poly_on = 1U; poly_idx = fx->p1 % 6U; poly_ramp = fx->p2 % 3U;
-                poly_pitch = (int8_t)((int)fx->p3 - 12);
-                break;
-            case SEQ_FX_PHASE: {
-                uint16_t bars = (uint16_t)(seq.total_ticks / 384U);
-                uint16_t steps_shifted = bars / (fx->p1 ? fx->p1 : 1U);
-                uint16_t max_c = fx->p3 ? fx->p3 : 1U;
-                extra_delay = (uint16_t)((steps_shifted % max_c) * fx->p2);
-                tr->phase_offset_ticks = extra_delay;
-                break;
-            }
             default: break;
             }
         }
@@ -614,23 +720,39 @@ SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, ui
         if (echo_reps < 4U) { echo_reps = 4U; echo_div = 1U; }
     }
 
-    /* 4A) Live Arp FX (replaces simultaneous chord with arpeggiated bursts!) */
-    if (arp_on && cnt > 0U) {
-        static const uint8_t arp_tk[4] = { 48, 24, 16, 12 };
-        uint16_t step_t = arp_tk[arp_rate];
-        uint8_t total = (uint8_t)(cnt * arp_oct);
-        if (total > 8U) total = 8U;
-        for (uint8_t i = 0; i < total; ++i) {
-            uint8_t idx = i;
-            if (arp_mode == 1U) idx = (uint8_t)(total - 1U - i);
-            else if (arp_mode == 2U || arp_mode == 3U) idx = (i & 1U) ? (uint8_t)(total - 1U - (i >> 1)) : (i >> 1);
-            else if (arp_mode == 4U) idx = (uint8_t)(fx_rng() % total);
-            uint8_t base_n = notes[idx % cnt];
-            uint8_t oct_add = (uint8_t)((idx / cnt) * 12U);
-            uint8_t an = (uint8_t)clamp_i((int)base_n + (int)oct_add, 0, 127);
-            uint16_t d = (uint16_t)(extra_delay + (uint16_t)i * step_t);
-            uint8_t ag = (uint8_t)(step_t > 6U ? step_t - 4U : step_t);
-            fx_emit(track, an, vels[0], ag, d, 0U, accent && i == 0U);
+    /* Sort actual pitches, including inversions and overlapping octaves.
+     * Each entry carries its own velocity. Merge unisons at the louder level. */
+    if (arp && cnt) {
+        uint16_t keys[3 * sizeof notes];
+        unsigned count = 0;
+        unsigned octaves = clamp_i(arp->p3, 1, 3);
+        for (unsigned o = 0; o < octaves; ++o) {
+            for (unsigned v = 0; v < cnt; ++v) {
+                unsigned pitch = notes[v] + 12 * o;
+                if (pitch > 127) continue;
+                unsigned j = 0;
+                while (j < count && (keys[j] >> 8) < pitch) ++j;
+                uint16_t key = (pitch << 8) | vels[v];
+                if (j < count && (keys[j] >> 8) == pitch) {
+                    if (keys[j] < key) keys[j] = key;
+                    continue;
+                }
+                for (unsigned k = count; k > j; --k) keys[k] = keys[k - 1];
+                keys[j] = key;
+                ++count;
+            }
+        }
+        unsigned mode = arp->p1 % 5U;
+        unsigned hits = mode == 2 && count > 1 ? 2 * count - 2 : count;
+        for (unsigned i = 0; i < hits; ++i) {
+            unsigned idx = i;
+            if (mode == 1) idx = count - 1 - i;
+            else if (mode == 2 && i >= count) idx = hits - i;
+            else if (mode == 3) idx = (i & 1U) ? count - 1 - i / 2 : i / 2;
+            else if (mode == 4) idx = fx_rng() % count;
+            seq_core_emit_single_note(track, keys[idx] >> 8, (uint8_t)keys[idx], gate_ticks,
+                flags & (SEQ_EVENT_HARMONY | (i ? 0U : SEQ_TRIG_ACTIVE | SEQ_TRIG_ACCENT)),
+                extra_delay + i * arp_ticks);
         }
         return;
     }
@@ -654,24 +776,27 @@ SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, ui
             uint8_t upper = seq_quantize_note((uint8_t)clamp_i((int)notes[0] + 2, 0, 127), seq.global_root, seq.global_scale);
             uint8_t lower = (uint8_t)clamp_i((int)notes[0] - 1, 0, 127);
             if (orn_style == 0U) { /* Grace note slightly before main note */
-                seq_core_schedule_fx_note(track, lower, (uint8_t)(nv * 75 / 100), orn_spd, d);
+                secondary_note(track, flags, lower, (uint8_t)(nv * 75 / 100), orn_spd, d);
                 d = (uint16_t)(d + orn_spd);
             } else if (orn_style == 1U) { /* Mordent: main -> upper -> main */
-                seq_core_schedule_fx_note(track, upper, (uint8_t)(nv * 80 / 100), orn_spd, (uint16_t)(d + orn_spd));
-                seq_core_schedule_fx_note(track, notes[0], (uint8_t)nv, gate_ticks, (uint16_t)(d + orn_spd * 2U));
+                secondary_note(track, flags, upper, (uint8_t)(nv * 80 / 100), orn_spd, (uint16_t)(d + orn_spd));
+                secondary_note(track, flags, notes[0], (uint8_t)nv, gate_ticks, (uint16_t)(d + orn_spd * 2U));
             } else if (orn_style == 2U) { /* Trill */
                 for (uint8_t r = 1U; r <= 3U; ++r) {
-                    seq_core_schedule_fx_note(track, (r & 1U) ? upper : notes[0],
+                    secondary_note(track, flags, (r & 1U) ? upper : notes[0],
                                               (uint8_t)(nv * 80 / 100), orn_spd, (uint16_t)(d + orn_spd * r));
                 }
             } else { /* Chromatic Slide up */
-                seq_core_schedule_fx_note(track, (uint8_t)clamp_i((int)notes[0] - 2, 0, 127), (uint8_t)(nv * 70 / 100), orn_spd, d);
-                seq_core_schedule_fx_note(track, lower, (uint8_t)(nv * 85 / 100), orn_spd, (uint16_t)(d + orn_spd));
+                secondary_note(track, flags, (uint8_t)clamp_i((int)notes[0] - 2, 0, 127), (uint8_t)(nv * 70 / 100), orn_spd, d);
+                secondary_note(track, flags, lower, (uint8_t)(nv * 85 / 100), orn_spd, (uint16_t)(d + orn_spd));
                 d = (uint16_t)(d + orn_spd * 2U);
             }
         }
 
-        fx_emit(track, notes[i], (uint8_t)nv, gate_ticks, d, tie, accent && i == 0U);
+        /* A strum links only its first attack. Simultaneous chords link all voices. */
+        uint8_t voice = (strum_ticks || jitter_tk) && order ? flags & SEQ_EVENT_HARMONY : flags;
+        if (i) voice &= ~SEQ_TRIG_ACCENT;
+        seq_core_emit_single_note(track, notes[i], (uint8_t)nv, gate_ticks, voice, d);
 
         /* Tempo-synced Note Echoes */
         if (echo_reps > 0U && i < 3U) {
@@ -682,7 +807,7 @@ SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, ui
                 evel = (evel * 72) / 100;
                 if (evel < 12) break;
                 uint8_t egate = gate_ticks > 8U ? (uint8_t)(gate_ticks * 3U / 4U) : gate_ticks;
-                seq_core_schedule_fx_note(track, (uint8_t)enote, (uint8_t)evel, egate, (uint16_t)(d + dt * r));
+                secondary_note(track, flags, (uint8_t)enote, (uint8_t)evel, egate, (uint16_t)(d + dt * r));
             }
         }
 
@@ -696,28 +821,12 @@ SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, ui
                 bnote = clamp_i(bnote + (int)bounce_pitch, 0, 127);
                 bvel = (bvel * 78) / 100;
                 if (bvel < 10) break;
-                seq_core_schedule_fx_note(track, (uint8_t)bnote, (uint8_t)bvel,
+                secondary_note(track, flags, (uint8_t)bnote, (uint8_t)bvel,
                                           (uint8_t)(gap > 4U ? gap - 2U : 2U), acc_d);
             }
         }
 
-        /* Polyrhythmic Ratchet (3:2, 5:4, 7:4, 5:2, 7:8, 3:4 tuplets + Vel Ramp + Pitch Step)! */
-        if (poly_on && i == 0U) {
-            uint8_t num = poly_ratio_num[poly_idx];
-            uint8_t den = poly_ratio_den[poly_idx];
-            uint16_t total_span = (uint16_t)(den * 24U); /* den x 16th-note ticks */
-            uint16_t sub_gap = (uint16_t)(total_span / num);
-            if (sub_gap < 4U) sub_gap = 4U;
-            for (uint8_t r = 1U; r < num; ++r) {
-                int pn = clamp_i((int)notes[0] + (int)poly_pitch * (int)r, 0, 127);
-                int pv = nv;
-                if (poly_ramp == 1U) pv = clamp_i((nv * (int)(50U + (50U * r) / num)) / 100, 12, 127);
-                else if (poly_ramp == 2U) pv = clamp_i((nv * (int)(100U - (65U * r) / num)) / 100, 12, 127);
-                seq_core_schedule_fx_note(track, (uint8_t)pn, (uint8_t)pv,
-                                          (uint8_t)(sub_gap > 4U ? sub_gap - 2U : 2U),
-                                          (uint16_t)(d + (uint16_t)((total_span * r) / num)));
-            }
-        }
+
     }
 
     /* 5) Live Punch-in Stutter! */
@@ -728,7 +837,7 @@ SZ_FN void seq_fx_process_step(uint8_t track, uint8_t step_idx, uint8_t note, ui
         if (seq.punch_mask & SEQ_PUNCH_REP32) span = span > 6U ? (uint16_t)(span / 2U) : 6U;
         uint8_t reps = (span <= 12U) ? 3U : 2U;
         for (uint8_t r = 1U; r <= reps; ++r) {
-            seq_core_schedule_fx_note(track, notes[0], (uint8_t)(vels[0] * 85U / 100U),
+            secondary_note(track, flags, notes[0], (uint8_t)(vels[0] * 85U / 100U),
                                       (uint8_t)(span / 2U), (uint16_t)(extra_delay + span * r));
         }
     }

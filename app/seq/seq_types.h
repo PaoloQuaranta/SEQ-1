@@ -6,9 +6,6 @@
 #include <stddef.h>
 #include "fm1.h"
 
-#define SEQ_FIRMWARE_NAME   "SEQ-1"
-#define SEQ_FIRMWARE_VER    "2.0"
-
 enum {
     SEQ_TRACKS           = 16,
     SEQ_PATTERNS         = 4,
@@ -19,7 +16,10 @@ enum {
     SEQ_TICKS_PER_16TH   = 24,
     SEQ_MAX_ACTIVE_NOTES = 96,
     SEQ_MAX_PENDING      = 96,
-    SEQ_CHORD_COUNT      = 16,
+    SEQ_SLOT_SHAPES      = 19, /* 16 qualities + Single, Fifth and Octave */
+    SEQ_CHORD_COUNT      = 32, /* Includes the additional Diatonic voicings */
+    SEQ_CHORD_MAJOR      = 3,
+    SEQ_CHORD_MINOR      = 4,
     SEQ_SCALE_COUNT      = 12,
     SEQ_FX_SLOTS         = 3,
     SEQ_LFO_COUNT        = 4,
@@ -123,23 +123,26 @@ enum seq_tbl_cmd {
     SEQ_TBL_CMD_COUNT
 };
 
-/* 14 Musical Non-Destructive MIDI FX (3 serial slots per track). */
+/* Musical non-destructive MIDI FX (3 serial slots per track). */
 enum seq_fx_type {
     SEQ_FX_OFF = 0,
-    SEQ_FX_TRANSPOSE,    /* p1: semi (-24..+24,+24), p2: oct (-2..+2,+2), p3: invert (0/1) */
-    SEQ_FX_HARMONIZE,    /* p1: interval (-12..+12,+12), p2: vel% (20..120), p3: scale lock (0/1) */
-    SEQ_FX_VOICE_LEAD,   /* p1: center note (36..84), p2: spread (0=Close,1=Drop2,2=Open), p3: smooth (0/1) */
-    SEQ_FX_NEG_HARM,     /* p1: axis (0=Key Neg,1=Bartok,2=Tritone), p2: mix% (0..100), p3: scale snap */
+    SEQ_FX_TRANSPOSE,    /* retired ID, reserved for v7 */
+    SEQ_FX_CHORD,        /* Interval/Fixed/Follow, shape, level or inversion */
+    SEQ_FX_VOICE_LEAD,   /* p1: center note (36..84), p2: spread (0=Close,1=Drop2,2=Open), p3: Fixed/Auto/Pivot */
+    SEQ_FX_NEG_HARM,     /* retired ID, reserved for v7 */
     SEQ_FX_ECHO,         /* p1: div (0..5), p2: repeats (1..6), p3: pitch step (-12..+12,+12) */
     SEQ_FX_BOUNCE,       /* p1: dir (0=Accel,1=Ritard), p2: bounces (2..7), p3: pitch drift (-7..+7,+7) */
     SEQ_FX_ORNAMENT,     /* p1: style (0=Grace,1=Mordent,2=Trill,3=Slide), p2: prob% (10..100), p3: speed (2..8) */
     SEQ_FX_STRUM,        /* p1: spread ticks (0..12), p2: dir (0=Up,1=Dn,2=Alt), p3: human% (0..100) */
-    SEQ_FX_PHASE,        /* p1: bars/shift (1..8), p2: ticks (1..24), p3: max steps (1..16) */
+    SEQ_FX_PHASE,        /* retired ID, reserved for v7 */
     SEQ_FX_ARP,          /* p1: mode (0=Up,1=Dn,2=UpDn,3=Conv,4=Rand), p2: rate (0..3), p3: oct (1..3) */
     SEQ_FX_CHANCE,       /* p1: prob% (10..100), p2: vel hum% (0..100), p3: time jitter (0..10) */
-    SEQ_FX_MASK,         /* Euclidean Gate: p1: pulses (1..16), p2: steps (2..16), p3: rotate (0..15) */
+    SEQ_FX_MASK, /* retired ID, reserved for v7 */
     SEQ_FX_RANGE_FOLD,   /* p1: min note (12..96), p2: max note (24..120), p3: mode (0=Fold,1=Clamp) */
-    SEQ_FX_POLY_RATCH,   /* p1: ratio (0=3:2,1=5:4,2=7:4,3=5:2,4=7:8,5=3:4), p2: ramp (0=Flat,1=Up,2=Dn), p3: pitch (-12..+12,+12) */
+    SEQ_FX_POLY_RATCH, /* retired ID, reserved for v7 */
+    SEQ_FX_LENGTH,       /* Scale/Fixed: value, minimum. Hold: beats, articulation. */
+    SEQ_FX_VELOCITY,     /* Compressor, expander, invert or fixed, center, bias */
+    SEQ_FX_JUMP,         /* Period, interval, phase */
     SEQ_FX_TYPE_COUNT
 };
 
@@ -155,7 +158,7 @@ enum seq_punch_bits {
     SEQ_PUNCH_DROP    = 1U << 7
 };
 
-/* 4 Track Mod LFOs: 10 Waveforms, 10 Rates & 16 Destinations (MIDI CC / Aftertouch + Meta-Sequencing!). */
+/* 4 Track Mod LFOs: 10 Waveforms, 10 Rates & 23 Destinations (MIDI CC / Aftertouch + Meta-Sequencing!). */
 enum seq_lfo_wave {
     SEQ_LFO_SINE = 0,
     SEQ_LFO_TRI,
@@ -214,8 +217,18 @@ enum seq_lfo_dest {
 enum seq_trig_flags {
     SEQ_TRIG_ACTIVE  = 1U << 0,
     SEQ_TRIG_TIE     = 1U << 1,
-    SEQ_TRIG_ACCENT  = 1U << 2
+    SEQ_TRIG_ACCENT  = 1U << 2,
+    /* Bits 3..5 are the ratchet count. Articulations link forward. */
+    SEQ_TRIG_SLIDE   = 1U << 6,
+    SEQ_TRIG_LEGATO  = 1U << 7,
+    SEQ_TRIG_LINK    = SEQ_TRIG_LEGATO | SEQ_TRIG_SLIDE,
+    SEQ_TRIG_ART     = SEQ_TRIG_TIE | SEQ_TRIG_LINK
 };
+
+/* Runtime events carry articulation but never the stored ratchet count.
+ * Earlier ratchets and automatic Pivot links end before a long rest. */
+enum { SEQ_EVENT_REPEAT = 1U << 3, SEQ_EVENT_HARMONY = 1U << 4, SEQ_EVENT_SHORT = 1U << 5 };
+enum { SEQ_LENGTH_SCALE, SEQ_LENGTH_FIXED, SEQ_LENGTH_HOLD };
 
 static inline uint8_t seq_trig_ratchet(uint8_t flags)
 {
@@ -235,6 +248,18 @@ typedef struct {
     int8_t  micro;
     uint8_t prob;
 } seq_trig_step_t;
+
+/* Preserve the v7 low nibble and inversion bits. Bit 6 extends the shape
+ * index to 32 entries in SEQ, EDIT and Gravity Bake. */
+static inline uint8_t seq_chord_id(uint8_t packed)
+{
+    return (packed & 15U) | ((packed & 64U) >> 2);
+}
+
+static inline uint8_t seq_chord_pack(uint8_t id, uint8_t inv)
+{
+    return (id & 15U) | ((id & 16U) << 2) | ((inv & 3U) << 4);
+}
 
 typedef struct {
     uint8_t note;
@@ -322,9 +347,12 @@ typedef struct {
 
 typedef struct {
     uint16_t phase;      /* 0..65535 */
+    uint16_t increment;  /* Actual post-modulation phase step, zero if idle */
     int8_t   value;      /* -64..+63 current LFO output */
-    int8_t   sh_val;     /* latched S&H target */
-    int8_t   prev_sh;    /* previous S&H value for Smooth wave */
+    int8_t   held[32];   /* Ring covers the fastest window (8 cycles at up to 3x rate). */
+    uint8_t  head;       /* Most recent S&H target */
+    uint8_t  rate;       /* Selected rate when increment was calculated */
+    uint8_t  depth;      /* Effective depth after local and matrix modulation */
     uint8_t  last_cc;    /* throttle redundant CC / AT sends */
 } seq_lfo_rt_t;
 
@@ -336,7 +364,8 @@ typedef struct {
     uint8_t  chord_inv;
     uint8_t  gate_ticks;
     uint8_t  from_fx;    /* 1 = already processed by FX (prevents echo recursion) */
-    uint16_t delay_ticks;
+    uint8_t  flags;
+    uint16_t due_tick;
 } seq_pending_trig_t;
 
 typedef struct {
@@ -346,7 +375,10 @@ typedef struct {
     uint8_t  note;
     uint8_t  ports;
     uint8_t  audition;
+    uint8_t  link;       /* outgoing tie/legato/slide, only on the primary voices */
+    uint8_t  priority;   /* runtime only, occupies the alignment byte before rem_ticks */
     uint16_t rem_ticks;
+    uint16_t owner;      /* 0 timed, 1..27 keyboard, 128+ MIDI source and input note */
 } seq_active_note_t;
 
 typedef struct {
@@ -370,25 +402,59 @@ typedef struct {
     uint8_t root_pc;           /* 0..11 current Tonnetz triad root */
     uint8_t is_minor;          /* 0 = Major, 1 = Minor */
     uint8_t prog_len;          /* 1..16 */
-    uint8_t prog_rate;         /* 0=Manual, 1=1/2 Bar, 2=1 Bar, 3=2 Bars, 4=4 Bars */
+    uint8_t prog_rate;         /* Manual, half a bar, then 1/2/4/8/16 bars */
     uint8_t prog_step;         /* 0..prog_len-1 */
     uint8_t last_move;         /* 0=Home, 1=P, 2=L, 3=R, 4=Slide, 5=NegHarm, 6=Bartok */
     uint8_t prog_root[16];
     uint8_t prog_minor[16];
 } seq_tonnetz_t;
 
-/* Global Energy / Tension Conductor (SEL 2/3). */
+enum seq_harmony { HARM_OFF, HARM_TONNETZ, HARM_DIATONIC, HARM_CHORDS, HARM_COUNT };
+enum seq_role { ROLE_OFF, ROLE_SCALE, ROLE_BASS, ROLE_INNER, ROLE_UPPER, ROLE_CHORD, ROLE_COUNT };
+enum seq_cadence { CAD_NONE, CAD_FILL, CAD_BREAK, CAD_HALF, CAD_LIFT, CAD_COUNT };
+enum { SEQ_CURVES = 7, SEQ_ENERGY_CYCLES = 7, SEQ_HARMONY_RATES = 7 };
+
+typedef struct {
+    uint8_t engine, auto_fill, cadence;
+    uint8_t role[SEQ_TRACKS], stage[SEQ_TRACKS];
+    uint8_t degree[16]; /* degree 0..6, extension bits 3..4, alteration bits 5..6 */
+    uint8_t chord[16];  /* see seq_slot_pack() */
+} seq_conduct_t;
+
+/* Original SEL slots use low nibble 0..11 for root and high for shape.
+ * Low nibbles 12..14 encode shapes 16..18 with the root in the high nibble. */
+static inline uint8_t seq_slot_pack(uint8_t root, uint8_t shape)
+{
+    return shape < 16 ? root | (shape << 4) : (root << 4) | (shape - 4);
+}
+
+static inline uint8_t seq_slot_root(uint8_t code)
+{
+    return (code & 15) < 12 ? code & 15 : code >> 4;
+}
+
+static inline uint8_t seq_slot_shape(uint8_t code)
+{
+    return (code & 15) < 12 ? code >> 4 : (code & 15) + 4;
+}
+
+typedef struct {
+    uint8_t root, count, intervals[5], shape;
+    uint16_t mask;
+} seq_harmony_chord_t;
+
+/* Energy / Tension Conductor (ENV 1/2). */
 typedef struct {
     uint8_t  level;            /* 0..100 current/manual energy */
-    uint8_t  curve;            /* 0=Manual, 1=Build, 2=Wave, 3=Climax, 4=Drift */
-    uint8_t  bars;             /* 0=4b, 1=8b, 2=16b, 3=32b */
+    uint8_t  curve;            /* 0=Manual, 1=Build, 2=Wave, 3=Climax, 4=Drift, 5=Arch, 6=Drop */
+    uint8_t  bars;             /* 4 << index, from 4 to 256 bars */
     uint8_t  macro_cc;         /* 0=Off, 1=CC74, 2=CC1, 3=CC71, 4=CC91 */
     uint16_t follow_mask;      /* bitmask of tracks following Energy */
     uint8_t  live_level;       /* 0..100 computed live energy */
     uint8_t  last_cc;
 } seq_energy_t;
 
-/* Global Groove & Master Polymetric Reset Conductor (SEL 3/3). */
+/* Global Groove & Master Polymetric Reset Conductor (ENV 2/2). */
 typedef struct {
     uint8_t  template_id;      /* 0=Straight, 1=MPC58, 2=MPC66, 3=Dilla, 4=Triplet, 5=Bossa, 6=Rubato, 7=Push */
     uint8_t  amount;           /* 0..100% micro-timing intensity */
@@ -427,6 +493,16 @@ typedef struct {
     uint8_t pad;
 } seq_mod_route_t;
 
+/* Eight steps before MIDI FX per track, never written to the bank.
+ * Zero velocity is silent. The active bit distinguishes a rejected trig
+ * from an empty step that can extend an outgoing articulation. */
+typedef struct {
+    uint8_t note, vel, chord_inv, gate;
+    uint8_t flags, delay, span;
+} seq_phrase_step_t;
+
+enum { FREEZE_PITCH, FREEZE_ARMED, FREEZE_PHRASE };
+
 typedef struct {
     uint8_t        channel;
     uint8_t        out_ports;
@@ -439,6 +515,9 @@ typedef struct {
     uint8_t        last_vel;
     uint8_t        activity;
     uint8_t        voice_lead_center;
+    uint8_t        history[8], history_pos, history_size, jump_phase;
+    seq_phrase_step_t phrase[8];
+    uint8_t        phrase_pos, phrase_size;
     uint8_t        last_step_fired;
     int8_t         accum_pitch;
     int8_t         accum_vel;
@@ -486,6 +565,9 @@ typedef struct {
     uint8_t  global_root;
     uint8_t  global_scale;
     uint8_t  active_scene;
+    uint8_t  queued_scene; /* Scene index, SEQ_SCENES for track cues, 255 when idle. */
+    uint8_t  launch_grid;  /* Live only: immediate, beat, bar. */
+    uint16_t audible_mask;
     uint8_t  active_bank;      /* 0..15 active Flash Project Bank */
     uint8_t  song_mode;        /* enum seq_song_mode */
     uint8_t  song_row;         /* 0..63 current playing song row */
@@ -493,6 +575,7 @@ typedef struct {
     int8_t   song_transpose;   /* live active song transpose (-12..+12) */
     uint8_t  playing;
     uint8_t  recording;
+    uint8_t  freeze_len, freeze_track, freeze_pos, freeze_dir, freeze_mode;
     uint8_t  punch_mask;       /* Live Punch-in FX bitmask */
     uint8_t  punch_latch;      /* 0=Hold momentary, 1=Latch toggle */
     uint8_t  punch_rate;       /* 0=1/8, 1=1/16, 2=1/32, 3=1/64 */
@@ -510,6 +593,10 @@ typedef struct {
     seq_tonnetz_t      tonnetz;
     seq_energy_t       energy;
     seq_groove_t       groove;
+    seq_conduct_t      conduct;
+    seq_harmony_chord_t harmony;
+    uint16_t           staged_out;
+    uint8_t            cadence_live, auto_fill_live;
     seq_mod_route_t    mod_routes[SEQ_MOD_ROUTES];
     seq_table_t        tables[SEQ_TABLES];
     seq_track_t        tracks[SEQ_TRACKS];

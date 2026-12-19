@@ -18,9 +18,11 @@ void seq_audio_reset_clock(uint8_t fire_reset_pulse);
 
 /* Trigger an external MIDI clock pulse (24 PPQN => +4 internal 96 PPQN ticks). */
 void seq_audio_ext_clock_pulse(void);
+void seq_audio_preview_clock(uint8_t enabled);
 
 /* Control Task -> Audio ISR lock-free commands. */
 void seq_audio_note_on(uint8_t track, uint8_t note, uint8_t vel);
+void seq_audio_link_note(uint8_t track, uint8_t note, uint8_t vel, uint8_t from, uint8_t slide);
 void seq_audio_note_off(uint8_t track, uint8_t note);
 void seq_audio_panic(void);
 void seq_audio_click(uint8_t accent);

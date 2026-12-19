@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception */
 /* SEQ-1 SysEx Handler: Universal Device Inquiry + MMC + Direct 16-Bank Flash Backup/Restore.
  * Protocol (7-bit LSB-first packed, max 84 B per frame, runs safely in Control Task):
- *   F0 7D 'S' 'Q' 01 01 F7                              -> LIST 16 banks (mask + bpm + comp_bytes)
- *   F0 7D 'S' 'Q' 01 02 bank off_lo off_hi len F7       -> READ chunk (offset = off*4, len <= 64)
- *   F0 7D 'S' 'Q' 01 03 bank F7                         -> ERASE 32 KiB bank slot
- *   F0 7D 'S' 'Q' 01 04 bank off_lo off_hi len data F7  -> WRITE chunk (off=0 refreshes bank index)
+ *   F0 7D 'S' 'Q' 07 01 F7                              -> LIST 16 banks (mask + bpm + comp_bytes)
+ *   F0 7D 'S' 'Q' 07 02 bank off_lo off_hi len F7       -> READ chunk (offset = off*4, len <= 64)
+ *   F0 7D 'S' 'Q' 07 03 bank F7                         -> ERASE 32 KiB bank slot
+ *   F0 7D 'S' 'Q' 07 04 bank off_lo off_hi len data F7  -> WRITE chunk (off=0 refreshes bank index)
  */
 #include "instrument.h"
+#include "version.h"
 #include "tuning_hook.h"
 #include "fm1.h"
 #include "fm1_engine_control.h"
@@ -86,10 +87,10 @@ TR_FN void fm1_app_sysex(const uint8_t *m, size_t n)
     if (!m || n < 6U || n > sizeof(incoming.bytes) || m[0] != 0xF0U || m[n - 1U] != 0xF7U || incoming.length) {
         return;
     }
-    /* Accept MMC, Universal Device Inquiry, and SEQ-1 Bank Transfer (F0 7D 'S' 'Q' 01 ... F7). */
+    /* Accept MMC, Universal Device Inquiry, and SEQ-1 Bank Transfer (F0 7D 'S' 'Q' 07 ... F7). */
     if ((n == 6U && m[1] == 0x7FU && (m[2] == 0U || m[2] == 0x7FU) && m[3] == 6U) ||
         (n == 6U && m[1] == 0x7EU && (m[2] == 0U || m[2] == 0x7FU) && m[3] == 6U && m[4] == 1U) ||
-        (n >= 7U && m[1] == 0x7DU && m[2] == 'S' && m[3] == 'Q' && m[4] == 1U)) {
+        (n >= 7U && m[1] == 0x7DU && m[2] == 'S' && m[3] == 'Q' && m[4] == SEQ_BANK_VER)) {
         incoming.source = (uint8_t)fm1_midi_input_source();
         memcpy(incoming.bytes, m, n);
         barrier();
@@ -111,7 +112,7 @@ static TR_FN void handle_seq_bank_sysex(const uint8_t *msg, unsigned n, uint8_t 
 {
     uint8_t cmd = msg[5];
     uint8_t tx[104];
-    tx[0] = 0xF0U; tx[1] = 0x7DU; tx[2] = 'S'; tx[3] = 'Q'; tx[4] = 1U;
+    tx[0] = 0xF0U; tx[1] = 0x7DU; tx[2] = 'S'; tx[3] = 'Q'; tx[4] = SEQ_BANK_VER;
     tx[5] = (uint8_t)(cmd | 0x40U);
 
     if (cmd == 1U) { /* LIST 16 banks */
@@ -169,7 +170,7 @@ static TR_FN void handle_seq_bank_sysex(const uint8_t *msg, unsigned n, uint8_t 
     } else if (cmd == 4U) { /* WRITE chunk */
         uint8_t raw[64];
         unsigned got = unpack7(msg + 10, n - 11U, raw, len);
-        int r = (got == len) ? fm1_flash_write(base + off, raw, len) : -1;
+        int r = (got == len && !(off & 31U)) ? fm1_flash_write(base + off, raw, len) : -1;
         if (r == FM1_FLASH_OK && off == 0U) seq_store_refresh_index();
         tx[6] = (r == FM1_FLASH_OK) ? 0U : 1U;
         tx[7] = bank; tx[8] = msg[7]; tx[9] = msg[8]; tx[10] = 0xF7U;
@@ -191,10 +192,10 @@ TR_FN void groove_transfer_poll(void)
         groove_screen_mmc(msg[4]);
     } else if (n == 6U && msg[1] == 0x7EU && msg[3] == 6U && msg[4] == 1U) {
         static const uint8_t id_reply[15] = {
-            0xF0, 0x7E, 0x00, 0x06, 0x02, 0x7D, 'S', 'Q', '1', 0x00, 0x02, 0x00, 0x00, 0x00, 0xF7
+            0xF0, 0x7E, 0x00, 0x06, 0x02, 0x7D, 'S', 'Q', '1', 0x00, SEQ1_VERSION_PARTS, 0x00, 0xF7
         };
         send_reply(src, id_reply, sizeof id_reply);
-    } else if (n >= 7U && msg[1] == 0x7DU && msg[2] == 'S' && msg[3] == 'Q' && msg[4] == 1U) {
+    } else if (n >= 7U && msg[1] == 0x7DU && msg[2] == 'S' && msg[3] == 'Q' && msg[4] == SEQ_BANK_VER) {
         handle_seq_bank_sysex(msg, n, src);
     }
 }
