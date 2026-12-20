@@ -9,6 +9,11 @@
 extern seq_state_t seq;
 extern const uint8_t seq_art_flags[4];
 
+static inline uint8_t seq_drop_allows(uint8_t track)
+{
+    return !(seq.punch_mask & SEQ_PUNCH_DROP) || track == seq.punch_drop_track;
+}
+
 /* Lookup helpers for UI & engine. */
 uint16_t    seq_div_ticks(uint8_t div_idx);
 const char *seq_div_name(uint8_t div_idx);
@@ -79,6 +84,10 @@ void seq_core_send_cc(uint8_t track, uint8_t cc_num, uint8_t val);
 void seq_core_send_aftertouch(uint8_t track, uint8_t val);
 void seq_core_emit_single_note(uint8_t track, uint8_t note, uint8_t vel,
                                uint8_t gate_ticks, uint8_t flags, uint16_t delay_ticks);
+void seq_core_start_table(uint8_t track, uint8_t tbl_cmd, const uint8_t *notes, uint8_t cnt);
+void seq_core_schedule_pending(const seq_pending_trig_t *in);
+const char *seq_str_nth(const char *s, size_t len, unsigned idx);
+#define SEQ_STR_NTH(tbl, idx) seq_str_nth((tbl), sizeof(tbl), (idx))
 
 /* Live keyboard / external MIDI input & output. */
 void seq_core_live_note(uint8_t track, uint16_t owner, uint8_t note, uint8_t vel, uint8_t chord_inv);
@@ -92,6 +101,9 @@ void seq_core_sync_audio_cfg(void);
 void seq_core_poll(void);
 void seq_core_fx_changed(uint8_t track);
 void seq_core_end_freeze(void);
+uint16_t seq_core_dep_reach(uint16_t reach_out[SEQ_TRACKS],
+                            uint16_t dep_out[SEQ_TRACKS],
+                            uint16_t clk_out[SEQ_TRACKS]);
 
 seq_pattern_t *seq_track_pat(uint8_t track);
 

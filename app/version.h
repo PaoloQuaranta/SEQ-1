@@ -4,7 +4,7 @@
 
 /* Product version shared by Device Inquiry and the SEQ-1 Workbench.
  * Keep the SDK release and update product independent. */
-#define SEQ1_VERSION_PARTS 0, 4, 0
+#define SEQ1_VERSION_PARTS 0, 4, 1
 #define SEQ1_VERSION_SUFFIX ""
 
 #define FM1_RELEASE_VERSION "V14"

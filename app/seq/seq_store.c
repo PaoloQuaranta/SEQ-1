@@ -45,7 +45,7 @@ typedef struct {
     uint8_t channel;
     uint8_t out_ports;
     uint8_t active_pat;
-    uint8_t flags; /* bit 0 mute, bit 1 scale lock */
+    uint8_t flags; /* bit 0 mute, bit 1 scale lock, bits 2..3 sound */
 } seq_track_meta_t;
 
 typedef struct {
@@ -416,7 +416,8 @@ SZ_FN int seq_store_save_bank(uint8_t bank)
         hdr.trk[t].channel    = seq.tracks[t].channel;
         hdr.trk[t].out_ports  = seq.tracks[t].out_ports;
         hdr.trk[t].active_pat = seq.tracks[t].active_pat;
-        hdr.trk[t].flags = seq.tracks[t].muted | (seq.tracks[t].scale_lock << 1);
+        hdr.trk[t].flags = seq.tracks[t].muted | (seq.tracks[t].scale_lock << 1) |
+                           ((seq.tracks[t].sound & 3U) << 2);
     }
 
     /* Protect one contiguous range, from metadata through the final RLE byte.
@@ -501,9 +502,11 @@ SZ_FN int seq_store_load_bank(uint8_t bank)
         seq.tracks[t].muted      = hdr.trk[t].flags & 1;
         seq.tracks[t].solo       = 0;
         seq.tracks[t].scale_lock = (hdr.trk[t].flags >> 1) & 1;
+        seq.tracks[t].sound      = (hdr.trk[t].flags >> 2) & 3;
     }
 
     seq_harmony_update();
+    seq_fx_reset_lfos();
     seq.active_bank = bank;
     seq_core_sync_audio_cfg();
     seq_core_resync_lanes();

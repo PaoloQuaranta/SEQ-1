@@ -1,24 +1,22 @@
-# SEQ-1 (v0.4.0-dev8) — Compositional & Performative MIDI Sequencer for M-VAVE FM-1
+# SEQ-1 (v0.4.1) — Compositional & Performative MIDI Sequencer for M-VAVE FM-1
 
 **SEQ-1** is an open-source alternative firmware for the **M-VAVE FM-1** pocket synthesizer, built on the official `m-vave/fm1_open` V14 SDK (firmware identity: `FM-1_8530100`).
 
 By replacing the internal groovebox synthesizers with a dedicated MIDI sequencing engine (keeping only a tiny zero-footprint audition tone + metronome / analog clock sync), SEQ-1 transforms the FM-1 into a **16-track polymetric, generative, and performative hardware MIDI sequencer** inspired by boutique studio sequencers (Cirklon, OXI One, Squarp Hapax, Torso T1, Dirtywave M8, Five12 Numerology) — running on a 240×240 TFT display over **USB-MIDI**, **BLE-MIDI**, and **TRS DIN MIDI**.
 
-> **Beta compatibility warning** — The dev8 simulator and hardware test use bank format v7. Neither can load or convert v6 projects. Use matching dev8 firmware and Workbench for projects using NoteLen Hold and the extended chord library. Dev8 disables the retired Transp., NegHarm, Phase, Euclid and PolyRt FX when loading older banks. Earlier v7 builds can reject banks or play incorrect chords when these new shapes are used. Use dev6 or later for Energy cycles above 32 bars and SEL rates above 4 bars. Older builds play those settings at shorter intervals. The dev2 firmware would interpret Hold as Fixed. Before updating, export your `.seq1` and `.seq1bank` files with the original Workbench and keep that version to reopen them. Use matching firmware and Workbench versions for transfers. Bank formats may change again during beta.
+> **Bank compatibility note** — SEQ-1 `v0.4.x` uses bank format **v7** (not compatible with v6 projects). Export existing `.seq1` / `.seq1bank` backups with your current Workbench before updating, and use matching firmware and Workbench versions for transfers. Saved v7 banks from `v0.4.0` load cleanly in `v0.4.1` (preserving track channels, patterns, and notes; older v7 banks default track monitor `Sound` to `EP`).
 >
 > **Try it & Flash directly in Chrome / Edge:** [**SEQ-1 Web Workbench**](https://paoloquaranta.github.io/SEQ-1/) (Browser Simulator + 1-Click USB-MIDI Flasher + Hardware Bank Backup & Restore + Full User Manual)
 >
-> **Downloads & Offline Builds:** [**GitHub Releases (`v0.3.1`)**](https://github.com/PaoloQuaranta/SEQ-1/releases)
+> **Downloads & Offline Builds:** [**GitHub Releases (`v0.4.1`)**](https://github.com/PaoloQuaranta/SEQ-1/releases)
 >
-> **Status:** `v0.3.1` — Hardware-verified architecture on physical M-VAVE FM-1 (both `P25Q80H` and newer `UC25HQ80` flash revisions) over **USB-MIDI** (Ableton Live 12) and **BLE-MIDI** (iPad / AUM), including 16-bank Flash Save/Load and direct SysEx Backup/Restore.
+> **Status:** `v0.4.1` — Hardware-tested on physical M-VAVE FM-1 over **USB-MIDI** and **BLE-MIDI** (iPad / AUM), including linear 16-track channel routing (`T1–T16 → CH1–CH16`), 3-slot serial MIDI FX, Aux Micro-Tables, Drop, and existing v7 multi-track bank compatibility.
 >
 > **Flash Compatibility Note:** SEQ-1 dedicates the FM-1 User Flash to its own 16 RLE-compressed project banks (`.seq1` / `.seq1bank`) and **does not read stock V15 or other third-party firmwares' projects or samples**. Back up your existing projects before flashing; you can always return to stock V15 or install any other firmware afterwards via the built-in update loader.
 
 ---
 
 ## Key Features
-
-The features below describe the v0.4.0-dev8 simulator. The latest hardware test build is dev8. The published v0.3.1 release has the previous page layout.
 
 The animated SEQ-1 logo runs for about 1.6 seconds on startup. Press a button, play a key or turn an encoder to skip it. The first gesture takes effect immediately.
 
@@ -49,14 +47,16 @@ The display uses consistent knob colors across pages. K1 is blue, K2 lilac, K3 a
 A red marker in SAVE indicates an incompatible or damaged bank. Saving into that slot replaces its contents. The 160-byte v7 bank header stores the conductor settings directly. One CRC32 covers the project metadata and compressed pattern data. This simulator uses separate browser storage so earlier saves stay in their original Workbench.
 
 ### 7 Pattern-First Compositional Generative Engines (`ARP 1/2`)
-Every track can run one of 7 **non-destructive, pattern-first** generative engines (musical both standalone on empty patterns and layered over existing patterns, with hollow lilac indicators for live steps and red `Source Empty` alerts on empty linked sources) — and **BAKE** any generated phrase into editable step lanes (`ARP 2/2` Pat Lab):
-1. **`Euclid` (Euclidean Rhythm):** Non-destructive Euclidean rhythm (`Pulses / Steps / Rotate / Octave`) over existing pattern pitches, plus `PRESETS` pitch mode (**`Fix`** for drums, **`Scl`** scale melody, **`Tri`** chord arpeggio) on empty patterns.
-2. **`Bells` (Change Ringing):** Campanology permutations (`Plain Hunt`, `Plain Bob`, `Grandsire`, `Rev Hunt`) with centered braid graph, authentic *handstroke gap* on empty patterns (`Pat`), Euclidean syncopated `Fill` (`25% / 50% / 75%`), `Full`, keyboard cell capture, and `PRESETS` scrub.
-3. **`Grammar` (Free-Rhythm Editable Motivic L-System):** Compose custom 2–8 transformation sequences (`Orig / Rev / Inv / Trsp / Half / Orn / Rest`) over a `2..16 / All` step cell with real semitone shifts — always free to expand rhythmically even from 0, 1, or 2 seed notes, with `Ornament` filling rests with neighbor tones.
-4. **`Interf.` (Schillinger Interference, Christoffel Words & Hocket):** Multi-period rhythmic interference (`Wave A:B:C`, all graphed live, `PRESETS` = `Fix / Scl / Tri`), Christoffel word grooves, and cross-track **Hocket** interlocking.
-5. **`Gravity` (Harmonic Gravity & Triads):** Transforms existing notes or generates autonomous breathing chords / syncopated triad arpeggios on empty patterns.
-6. **`Counter` (Relational Counterpoint & Tintinnabuli):** Derives a live second voice from any source track — **Arvo Pärt Tintinnabuli**, **Contrary Motion**, **Oblique**, or **Delayed Canon** with `Follow` modes (`Src / Pat / Alt`).
-7. **`Process` (Genetic Breed & Reich Minimalism):** Live **Genetic Morph/Breed** with selectable Parent B (`Pat A–D` + `Trk 1–16`), plus **Steve Reich Additive Process** and **Phase Shift**.
+Every track can run one of 7 **non-destructive, pattern-first** generative engines (musical both standalone on empty patterns and layered over existing patterns, with hollow lilac indicators for live steps, `Motif` vs `Live` lane-reading tags, and persistent red `Clock cycle`, `Hocket needs gaps`, and `Source Empty` notices) — and **BAKE** any generated phrase into editable step lanes (`ARP 2/2` Pat Lab):
+1. **`Euclid` (Euclidean Rhythm):** Non-destructive Euclidean rhythm (`Pulses / Steps / Rotate / Octave`) over existing pattern pitches (`Motif`), plus `PRESETS` pitch mode (**`Fix`** for drums, **`Scl`** scale melody, **`Tri`** chord arpeggio) on empty patterns.
+2. **`Bells` (Change Ringing):** Campanology permutations (`Plain Hunt`, `Plain Bob`, `Grandsire`, `Rev Hunt`) over a pattern `Motif` with centered braid graph, authentic *handstroke gap* on empty patterns (`Pat`), Euclidean syncopated `Fill` (`25% / 50% / 75%`), `Full`, keyboard cell capture, and `PRESETS` scrub.
+3. **`Grammar` (Free-Rhythm Editable Motivic L-System):** Compose custom 2–8 transformation sequences (`Orig / Rev / Inv / Trsp / Half / Orn / Rest`) over a `2..16 / All` step `Motif` cell with real semitone shifts — always free to expand rhythmically even from 0, 1, or 2 seed notes, with `Ornament` filling a single rest after a real motif note with a neighbor tone identically in live PLAY and Bake (never chaining across consecutive rests).
+4. **`Interf.` (Schillinger Interference, Christoffel Words & Hocket):** Multi-period rhythmic interference (`Wave A:B:C`, `Motif`, `PRESETS` = `Fix / Scl / Tri`), Christoffel word grooves, and cross-track **Hocket** interlocking (`Fill / Answer / Shadow / Contra`). If a gap-requiring Hocket rule (`Fill / Answer / Shadow`, not `Contra`) is driven solely by `StepClk` from the same source track, `ARP 1/2` displays persistent `Hocket needs gaps`.
+5. **`Gravity` (Harmonic Gravity & Triads):** Reads `Live` Pitch/Vel/Oct lanes to transform existing notes, or generates autonomous breathing chords / syncopated triad arpeggios on empty patterns.
+6. **`Counter` (Relational Counterpoint & Tintinnabuli):** Reads `Live` Vel/Oct lanes and the source track's frozen pre-FX lead pitch (unaffected by Chord, Strum, or Micro on the source) to derive a live second voice — **Arvo Pärt Tintinnabuli**, **Contrary Motion**, **Oblique**, or **Delayed Canon** with `Follow` modes (`Src / Pat / Alt`).
+7. **`Process` (Genetic Breed & Reich Minimalism):** Live **Genetic Morph/Breed** with selectable Parent B (`Pat A–D` + `Trk 1–16`), plus **Steve Reich Additive Process** and **Phase Shift** — reads pattern material as a **`Motif`** (while still applying local `Trig` step modifiers on active local steps).
+
+**Unified generator step modifiers** — Across all engines (`Euclid`, `Bells`, `Grammar`, `Interf.`, `Hocket`, `Gravity`, `Counter`, `Process`), hit creation is separate from local step modifiers: when a generated hit lands on an active local `Trig` step, that step's `Prob`, `Micro`, `Ratchet`, and `Articulation` (`Tie / Legato / Slide`) apply; on empty local steps (or patterns with no Trigs), the generator plays freely.
 
 ### 12 Musical Non-Destructive MIDI FX (`FX 1/2`) + Live Punch FX (`FX 2/2`)
 Three serial MIDI FX slots per track, auditionable live from the keyboard. The effects display shows the values of all three slots.
@@ -81,20 +81,22 @@ Three serial MIDI FX slots per track, auditionable live from the keyboard. The e
 | Freeze mode | 2 | 4 | 8 | What repeats |
 |---|---|---|---|---|
 | Pitch | Key 9 | Key 10 | Key 11 | Recent input pitches over the current rhythm |
-| Phrase | Key 12 | Key 13 | Key 14 | Recent Trig steps including rests, chord settings, velocity, gate, ratchets, timing and articulations |
+| Phrase | Key 12 | Key 13 | Key 14 | Recent Trig steps including rests, chord settings, velocity, gate, ratchets, timing, articulations and Aux Table launch/speed |
 
-Phrase starts on the next Trig boundary. If the track has played fewer steps than requested, the display shows the available length. Harmony, modulation and MIDI FX keep working on the captured steps. The underlying lanes keep advancing. Release to end the phrase, clear that track's timed notes and repeats, and resume at the current position. The recording lives in RAM and leaves the bank unchanged.
+Phrase starts on the next Trig boundary. If the track has played fewer steps than requested, the display shows the available length. Harmony, modulation and MIDI FX keep working on the captured steps, and Aux Table launches repeat once per frozen step without triggering the live path's Table. The underlying lanes keep advancing. Release to end the phrase, clear that track's timed notes, repeats and active Table, and resume at the current position. The recording lives in RAM and leaves the bank unchanged.
 
-**Arp** orders the actual pitches after inversion, merges unisons at the louder velocity and keeps each voice's level across up to three octaves. On a C major triad, UpDn plays C–E–G–E and Conv plays C–G–E. NoteLen Scale and Fixed shape each hit. Arp ignores Hold. Arp takes over the output stage, so Echo, Bounce, Strum, and Ornament do not add events.
+**Aux Tables & Jump (`SEQ 1/3` Aux & `SEQ 3/3` Tables)** — Aux Table launch and Tables-page preview share one scheduler attached to the attack's scheduled tick (including swing, groove and micro-timing). A neutral Row 0 (`Retrig 0/0`) coincides with the main note, emits any Row 0 CC once, and plays Row 1 after exact `Speed` ticks; a Row 0 with pitch/velocity offset plays sequentially at `+Speed` ticks, `Pass`/`Loop` run at tick 0, `Kill 0/0` emits any CC and stops without a note, and `Kill` with offset plays its final note before stopping. Musical Table retriggers pass through the 3-slot MIDI FX chain (preserving base chord voicing, with secondary priority, no inherited Hold/link, no OctJump increment and no duplicated source LFO/Energy/Divisi; each row passes `Chance` independently). Upstream trigger rejections (step Prob, Aux Cond, LFO Prob, Drop) prevent Table launch. `Pitch+`, `Vel+` and `Reset` keep their effect on the next hit; `Jump` lands on the exact selected target step as the next Trig step across `Fwd`/`Rev`/`Ping`/`Rnd` and any lane length, while other polymetric lanes and autonomous generator counters (`sch_step`, `cr_bell_idx`/`cr_row`, `grammar_pos`, `proc_cycle`, `canon_wr`, `tint_alt`) continue independently.
 
-**Dense patterns** share 96 pending events and 96 sounding voices. The scheduler prioritizes primary attacks, then the earliest FX repeats. Under heavy load, later repeats can drop. If an echo coincides with a new attack on the same track and pitch, the new attack wins.
+**Serial 3-slot MIDI FX** — All three slots run strictly left-to-right on voice groups (`Off` is identity). Every note or copy created by an earlier slot (Echo, Bounce, Ornament, Arp) passes once through the remaining slots. **Echo** repeats all chord voices while capacity allows (no 3-voice cap). **Strum** orders voices by effective pitch, preserves per-voice offsets into Arp, and tracks `Alt` per slot; **VoiceLd** tracks its dynamic center per slot. **Arp** sorts actual pitches after inversion, merges unisons at the louder velocity and keeps each voice's level across up to three octaves (`UpDn` C–E–G–E, `Conv` C–G–E), then passes its output to downstream slots and post-slot Punch `Rep`/`Echo+` without recursion. In chains with one or more Arps, the **last Arp's rate** supplies the base gate: `NoteLen` `Fixed` keeps its exact ticks in any order, while `Scale` and `Floor` apply once to that base. Arp skips Hold and step/Pivot links (VoiceLd still transforms pitch). `FX 1/2` shows persistent per-slot notices (`Arp skips Hold`, `Arp skips link`, `Follow needs SEL`) prioritizing the selected slot, alongside a separate `FX limit` indicator.
 
-Plus **8 Momentary/Latching Punch-In FX** (`FX 2/2`): `Rep 1/16`, `Rep 1/32`, `Half`, `Double`, `Oct +1`, `Oct -1`, `Echo+`, `Drop`.
+**Dense patterns** share a bounded preallocated FX work buffer (64 groups per step) and 96 pending events / 96 active voices. Primary attacks always take priority over tails, and nearer tails beat distant ones in stable order. When work-buffer, pending-queue, or active-voice pool capacity drops or evicts an event, `FX 1/2` shows **`FX limit`** on the affected track without hiding any active slot conflict. If an echo coincides with a new attack on the same track and pitch, the new attack wins.
+
+Plus **8 Momentary/Latching Punch-In FX** (`FX 2/2`): `Rep 1/16`, `Rep 1/32`, `Half`, `Double`, `Oct +1`, `Oct -1`, `Echo+`, `Drop`. **`Drop`** lets only the track selected when activated pass new sequencer notes, FX tails, new Table launches and Table musical retriggers until release or latch unlock (no fixed track or Drum exemption); notes already sounding finish their Note-Off and CC65 cleanly, while live keyboard, MIDI Thru and automation CCs (including CC rows of an already-running Table such as `Filter CC`) continue independently. Live Transpose, Song Transpose, LFO Pitch, and Mod Matrix Transpose apply equally to all 16 tracks and all MIDI channels, including CH10.
 
 ### Cross-Track Modulation Matrix (`LFO 2/2`) & 4 Track LFOs (`LFO 1/2`)
 - **LFO graph** — K1 changes the period from 1/32 to 16 bars. The graph shows the time span in beats, zooming out on slower rates. With playback stopped or depth at zero, it previews the shape using example values for S&H and Smooth. During playback the white dot on the right shows the current output. The curve follows the effective rate and depth, including cross-modulation. S&H and Smooth use the actual sampled values.
-- **4 Track LFOs per Track:** 10 waveforms, 10 synced rates, 23 destination choices (MIDI CCs, Aftertouch, Meta-Sequencing Gate/Prob/Pitch/Vel/Micro, and full **cross-modulation** of other LFOs' rate & depth).
-- **8 Cross-Track Patch Cords (`LFO 2/2`):** Route `Pitch`, `Vel`, `Trig`, `LFO1`, or `Phase` from any track to another track's `Transp`, `Vel/Dk` (**MIDI Sidechain Ducking**), `Gate`, `Prob`, `LFO Rate/Depth`, or **Causal `StepClk`** (destination track steps only when the source track fires!).
+- **4 Track LFOs per Track:** 10 waveforms, 10 synced rates, 23 destination choices (MIDI CCs, Aftertouch, Meta-Sequencing Gate/Prob/Pitch/Vel/Micro, and full **cross-modulation** of other LFOs' rate & depth). Both MIDI CC and internal destinations follow effective post-modulation depth (rising from base `0%`, returning MIDI CC / Aftertouch to neutral center `64` once when effective depth drops back to `0%`, and skipping `Prob` when effective depth is `0%`).
+- **8 Cross-Track Patch Cords (`LFO 2/2`):** Route `Pitch` (frozen pre-FX guide pitch, neutral before the first note, preserved across rests and Aux rejections, immune to Chord/Strum/Echo/Table/Micro/Mute, non-gating), `Vel`, `Trig`, `LFO1`, or `Phase` from any track to another track's `Transp`, `Vel/Dk` (**MIDI Sidechain Ducking**), `Gate`, `Prob`, `LFO Rate/Depth`, or **Causal `StepClk`** (destination track steps only when an accepted source Trig fires after Step Prob and Aux conditions, including muted ghost sources; `Pre`/`!Pre` tracks per-track Aux outcome separately). `StepClk` shares loop counting with the normal clock (including length 1, `phase`, `Rev`, and `Ping` for `Every`, `1st`, `!1st`), resolves multi-hop acyclic chains in any track order (`T1→T2→T3` and `T3→T2→T1`) within one tick, coalesces simultaneous impulses into a single advance, and breaks cycles/self-links deterministically while still propagating once to external downstream targets — flagging only true cycle members and cyclic routes (never one-way bridges) with a persistent **`Clock cycle`** notice on `LFO 2/2` and `ARP 1/2`.
 - **2-Touch Keyboard Patchbay:** Hold any white key (`Src` track 1–16) and tap another white key (`Dst` track 1–16) to patch instantly.
 
 ### M8 Micro-Tables, Conditional Trigs & 16 RLE Flash Banks
@@ -102,7 +104,7 @@ Plus **8 Momentary/Latching Punch-In FX** (`FX 2/2`): `Rep 1/16`, `Rep 1/32`, `H
 - **Elektron-Style Conditional Trigs (`Aux` lane):** `Fill`, `!Fill`, `1st`, `!1st`, `Pre`, `!Pre`, plus `Every N:M`.
 - **16 Compressed Flash Project Banks (`SAVE`):** Zero-extra-RAM column-transposed PackBits RLE + CRC32 storage across 512 KiB of User Flash (a full 16-track showcase project compresses from `62.9 KiB` to `~4.9 KiB`, ~15% of a 32 KiB slot), plus dual-sector ping-pong Global Settings.
 - **Direct Hardware Backup & Restore (`Projects & Patterns`):** Back up and restore individual banks (`.seq1`) or complete 16-bank archives (`.seq1bank`) directly between your physical FM-1 and the Web Workbench over **USB-MIDI / BLE-MIDI SysEx** with CRC32 verification, plus 1-click **`→ Sim`** / **`→ FM-1`** transfer.
-- **Clean Init boot** — With empty flash, all 16 banks are free and the workspace is silent. Demo projects will ship separately as optional `.seq1` files. No demo is built into the firmware.
+- **Clean Init boot & 16 equivalent tracks** — With empty flash, all 16 banks are free and the workspace is silent. Clean boot and `Init` map tracks linearly **`T1–T16 → CH1–CH16`** (including `T4 → CH4` and `T10 → CH10`), initialize empty patterns to note `60` (C4), default `Sync R` to `Reset` on new global settings (preserving saved preferences), and default every track's polyphonic internal monitor to `EP`. Saved v7 banks preserve their exact channels and notes (including legacy `T4 → CH10` / `T10 → CH4` projects), store `Sound` in bits 2–3 of `seq_track_meta_t.flags` (defaulting older v7 banks to `EP`; re-saving in an older v7 build clears the `Sound` choice). Demo projects ship separately as optional `.seq1` files. No demo is built into the firmware.
 
 ---
 
@@ -147,9 +149,11 @@ Set chord, inversion and velocity with **EDIT K1–K3**. In **SEQ**, press **REC
 
 Incoming MIDI notes record during playback on tracks matching the input channel. Each pitch step stores one root and chord setting. A new MIDI note writes its pitch and velocity and clears any previous chord on that pitch step. The last note played into the same step wins.
 
-### Launching patterns and scenes
+### Track Sound & launching patterns and scenes
 
-On the **HOME 1/2** matrix, hold **GLO** and turn **K4** to set the launch timing for this session. The default **Now** switches immediately and keeps lane positions during playback. **Beat** waits for the next quarter note and **Bar** for the next four-beat bar. Only tracks changing patterns restart at their configured lane phases. Stopped edits always take effect immediately.
+On the **HOME 1/2** matrix, **K3** sets the track MIDI **Channel** (`1–16`). Hold **GLO** and turn **K3** to select the track's internal audition **Sound** (`EP / Bass / Bell / Drum`, default `EP`). Sound is independent of MIDI channel, reversible, applies across patterns A–D (in PLAY, preview, keyboard and MIDI-in), and supports multiple simultaneous `Drum` tracks in the shared 12-voice pool (local kit map: kick `< 40`, snare `40–45`, hat `≥ 46`, without rewriting pattern notes). All 16 tracks are centered at equal stereo gain in the internal monitor (replacing the earlier alternating odd/even pan on older projects; MIDI output is unaffected).
+
+Hold **GLO** and turn **K4** on the **HOME 1/2** matrix to set the launch timing for this session. The default **Now** switches immediately and keeps lane positions during playback. **Beat** waits for the next quarter note and **Bar** for the next four-beat bar. Only tracks changing patterns restart at their configured lane phases. Stopped edits always take effect immediately.
 
 - Use **SELECT** for the selected track's pattern or a **white key** for a stored scene. From other pages, use **GLO + ALGO** for patterns and **GLO + PRESETS** for scenes.
 - Queue patterns on several tracks to launch together. The matrix shows pending letters at the right in amber. A queued scene turns amber and its key flashes. Choosing a scene replaces queued patterns and choosing a pattern replaces a queued scene.
@@ -161,7 +165,7 @@ Hold `GLO` and tap `EDIT` to copy. Choose a destination on the same page and use
 
 | Page | What gets copied |
 | --- | --- |
-| HOME 1/2 | Patterns A–D, Scale Lock, Divisi role, Entry and Energy Follow. MIDI routing, active slot, mute and solo stay with the destination. |
+| HOME 1/2 | Patterns A–D, Scale Lock, Divisi role, Entry and Energy Follow. MIDI routing, internal Sound, active slot, mute and solo stay with the destination. |
 | HOME 2/2 | One Song row, including its scene reference. |
 | SEQ 1/3 | Active pattern with generator, FX and LFOs. Use `GLO + ALGO` to choose a different letter. |
 | SEQ 2/3 | One lane with 64 steps, timing and direction. Choose matching lanes with `SELECT`. Mod A and B can also exchange values and CC numbers. Trig carries articulations, Pitch carries notes and chords. |
@@ -177,7 +181,7 @@ SEQ-1 uses the official **FM1 Open V14 USB-MIDI Web Updater** (it does **not** u
 
 1. **Close all DAWs and MIDI apps** (e.g., Ableton Live, M-Flasher) — on Windows, `USB-Midi` is single-client exclusive.
 2. Power on the FM-1 normally and connect via USB.
-3. Open the [**SEQ-1 Web Workbench**](https://paoloquaranta.github.io/SEQ-1/) in **Chrome** or **Edge** (or download the offline `SEQ-1_v0.3.1_Workbench.html` from [Releases](https://github.com/PaoloQuaranta/SEQ-1/releases)).
+3. Open the [**SEQ-1 Web Workbench**](https://paoloquaranta.github.io/SEQ-1/) in **Chrome** or **Edge** (or download the offline `SEQ-1_v0.4.1_Workbench.html` from [Releases](https://github.com/PaoloQuaranta/SEQ-1/releases)).
 4. Go to **Device update**, click **Connect device** (allow WebMIDI SysEx permission), tick the backup checkbox, and click **Start update**.
    - *Note:* If migrating from stock V15 or another third-party firmware, expand **Recovery & force update** if prompted.
    - To return to stock firmware at any time, use the built-in **Original V15** recovery option in the same workbench page.
@@ -210,6 +214,10 @@ node tools/tests/seq-launch.mjs
 node tools/tests/seq-record.mjs
 node tools/tests/seq-hold.mjs
 node tools/tests/seq-freeze.mjs
+node tools/tests/seq-tracks.mjs
+node tools/tests/seq-routing.mjs
+node tools/tests/seq-tables.mjs
+node tools/tests/seq-sources.mjs
 ```
 Outputs `build/preview/index.html` (auto-downloads WASI SDK 27 to `build/tools/` on first run, or reuse an existing install via `$env:FM1_WASI_SDK`).
 

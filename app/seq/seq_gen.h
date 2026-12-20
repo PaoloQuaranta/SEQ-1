@@ -60,10 +60,9 @@ uint8_t seq_gen_grammar_op(const seq_gen_cfg_t *g, uint8_t slot);
 const char *seq_gen_grammar_op_name(uint8_t op);
 char seq_gen_grammar_op_char(uint8_t op);
 
-/* Helper queries for 2-pass scheduling & UI visualization. */
-uint8_t seq_gen_is_hocket(const seq_gen_cfg_t *g);
+/* Helper queries for dependency scheduling & UI visualization. */
 int8_t  seq_gen_linked_source(const seq_gen_cfg_t *g); /* -1 if unlinked, else 0..15 */
-const char *seq_gen_link_rule_name(const seq_gen_cfg_t *g);
+const char *seq_gen_sch_filter_name(uint8_t idx);
 
 /* Step evaluator called by seq_core on every TRIG step boundary when engine != OFF. */
 void seq_gen_eval_step(uint8_t track, uint8_t trig_step, uint16_t step_ticks,

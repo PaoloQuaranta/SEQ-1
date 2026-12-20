@@ -57,7 +57,7 @@ typedef struct {
     uint8_t  track;
     uint8_t  note;
     uint8_t  vel;
-    uint8_t  timbre;    /* 0=bass, 1=ep, 2=bell, 3=drum */
+    uint8_t  timbre;    /* 0=ep, 1=bass, 2=bell, 3=drum */
 } aud_voice_t;
 
 /* 32-bit phase increments for C9..B9 @ 44100 Hz (shifted down per octave). */
@@ -160,14 +160,15 @@ void seq_audio_preview_clock(uint8_t enabled)
     cfg_preview = enabled;
 }
 
-void seq_audio_note_on(uint8_t track, uint8_t note, uint8_t vel)
+void seq_audio_note_on(uint8_t track, uint8_t note, uint8_t vel, uint8_t timbre)
 {
-    push_cmd(AUD_CMD_NOTE_ON, track, note, vel);
+    push_cmd(AUD_CMD_NOTE_ON, (uint8_t)((track & 15U) | ((timbre & 3U) << 4)), note, vel);
 }
 
-void seq_audio_link_note(uint8_t track, uint8_t note, uint8_t vel, uint8_t from, uint8_t slide)
+void seq_audio_link_note(uint8_t track, uint8_t note, uint8_t vel, uint8_t from, uint8_t slide, uint8_t timbre)
 {
-    push_cmd(AUD_CMD_LINK | from, track | (slide ? 128U : 0U), note, vel);
+    push_cmd(AUD_CMD_LINK | (from & 127U),
+             (uint8_t)((track & 15U) | ((timbre & 3U) << 4) | (slide ? 128U : 0U)), note, vel);
 }
 
 void seq_audio_note_off(uint8_t track, uint8_t note)
@@ -233,33 +234,30 @@ static FM1_AUDIO_CODE void process_cmds(void)
         r++;
         if (c.type & AUD_CMD_LINK) {
             uint8_t slide = c.a & 128U;
-            c.a &= 15U;
-            for (unsigned i = 0; i < AUD_VOICES; ++i) {
-                aud_voice_t *v = &voices[i];
-                if (!v->active || !v->gate || v->track != c.a || v->note != (c.type & 127U)) continue;
-                v->note = c.b;
-                v->vel = c.c;
-                v->target_inc = note_to_inc(c.b);
-                if (!slide) v->inc = v->target_inc;
-                c.type = 0;
-                break;
+            uint8_t timbre = (c.a >> 4) & 3U;
+            uint8_t track = c.a & 15U;
+            if (timbre != SEQ_SND_DRUM) {
+                for (unsigned i = 0; i < AUD_VOICES; ++i) {
+                    aud_voice_t *v = &voices[i];
+                    if (!v->active || !v->gate || v->track != track || v->timbre != timbre || v->note != (c.type & 127U)) continue;
+                    v->note = c.b;
+                    v->vel = c.c;
+                    v->target_inc = note_to_inc(c.b);
+                    if (!slide) v->inc = v->target_inc;
+                    c.type = 0;
+                    break;
+                }
             }
             if (!c.type) continue;
             c.type = AUD_CMD_NOTE_ON;
         }
         if (c.type == AUD_CMD_NOTE_ON) {
+            uint8_t track = c.a & 15U;
+            uint8_t timbre = (c.a >> 4) & 3U;
             unsigned slot = AUD_VOICES;
-            /* Monophonic steal for Bass (T1) & Drums (T4) so bass/kick stay super punchy. */
-            if (c.a == 0U || c.a == 3U) {
-                for (unsigned i = 0; i < AUD_VOICES; ++i) {
-                    if (voices[i].active && voices[i].track == c.a) { slot = i; break; }
-                }
-            }
-            if (slot == AUD_VOICES) {
-                for (unsigned i = 0; i < AUD_VOICES; ++i) {
-                    if (voices[i].active && voices[i].track == c.a && voices[i].note == c.b) {
-                        slot = i; break;
-                    }
+            for (unsigned i = 0; i < AUD_VOICES; ++i) {
+                if (voices[i].active && voices[i].track == track && voices[i].note == c.b) {
+                    slot = i; break;
                 }
             }
             if (slot == AUD_VOICES) {
@@ -275,7 +273,7 @@ static FM1_AUDIO_CODE void process_cmds(void)
             aud_voice_t *v = &voices[slot];
             v->active = 1U;
             v->gate = 1U;
-            v->track = c.a;
+            v->track = track;
             v->note = c.b;
             v->vel = c.c ? c.c : 100U;
             v->inc = v->target_inc = note_to_inc(c.b);
@@ -284,8 +282,8 @@ static FM1_AUDIO_CODE void process_cmds(void)
             v->env = 32767;
             v->fenv = 32767;
             v->lp = 0;
-            v->timbre = c.a & 3U;
-            v->decay = (v->timbre == 3U) ? 7 : (v->timbre == 2U ? 4 : 2);
+            v->timbre = timbre;
+            v->decay = (timbre == SEQ_SND_DRUM) ? 7 : (timbre == SEQ_SND_BELL ? 4 : 2);
         } else if (c.type == AUD_CMD_NOTE_OFF) {
             for (unsigned i = 0; i < AUD_VOICES; ++i) {
                 if (voices[i].active && voices[i].track == c.a && voices[i].note == c.b) {
@@ -381,10 +379,9 @@ FM1_AUDIO_CODE void seq_audio_render(int32_t *output, unsigned frames)
         return;
     }
 
-    /* Mode 0: audition micro-synth. */
+    /* Mode 0: audition micro-synth (centered equal gain across all 16 tracks). */
     for (unsigned f = 0; f < frames; ++f) {
-        int32_t mix_l = 0;
-        int32_t mix_r = 0;
+        int32_t mix = 0;
 
         for (unsigned i = 0; i < AUD_VOICES; ++i) {
             aud_voice_t *v = &voices[i];
@@ -398,33 +395,33 @@ FM1_AUDIO_CODE void seq_audio_render(int32_t *output, unsigned frames)
                 else v->inc += d >> 10;
             }
             int32_t s = 0;
-            if (v->timbre == 0U) {
-                /* Track 1/5: Punchy Saw+Sub Analog Pluck Bass (rich harmonics -> loud on laptops!). */
-                v->phase += v->inc;
-                int32_t saw = (int32_t)(v->phase >> 16) - 32768;
-                int32_t sub = fast_sine(v->phase);
-                int32_t raw = (saw * 3 + sub * 2) >> 2;
-                int32_t cut = 4096 + ((v->fenv * 20000) >> 15); /* snappy filter pluck */
-                v->lp += ((raw - v->lp) * cut) >> 15;
-                s = v->lp;
-                if (v->fenv > 0) v->fenv -= 10;
-            } else if (v->timbre == 1U) {
-                /* Track 2/6: Warm Rhodes / Electric Piano Chord voice. */
+            if (v->timbre == SEQ_SND_EP) {
+                /* Warm Rhodes / Electric Piano voice (default for all tracks). */
                 v->phase += v->inc;
                 int32_t f1 = fast_sine(v->phase);
                 int32_t f2 = fast_sine(v->phase * 2U);
                 int32_t tine = (f2 * v->fenv) >> 16;
                 s = (f1 * 3 + tine) >> 2;
                 if (v->fenv > 0) v->fenv -= 6;
-            } else if (v->timbre == 2U) {
-                /* Track 3/7: Crisp FM Bell / Marimba Lead. */
+            } else if (v->timbre == SEQ_SND_BASS) {
+                /* Punchy Saw+Sub Analog Pluck Bass. */
+                v->phase += v->inc;
+                int32_t saw = (int32_t)(v->phase >> 16) - 32768;
+                int32_t sub = fast_sine(v->phase);
+                int32_t raw = (saw * 3 + sub * 2) >> 2;
+                int32_t cut = 4096 + ((v->fenv * 20000) >> 15);
+                v->lp += ((raw - v->lp) * cut) >> 15;
+                s = v->lp;
+                if (v->fenv > 0) v->fenv -= 10;
+            } else if (v->timbre == SEQ_SND_BELL) {
+                /* Crisp FM Bell / Marimba Lead. */
                 v->phase += v->inc;
                 v->phase2 += v->inc * 3U;
                 int32_t mod = (fast_sine(v->phase2) * v->fenv) >> 14;
                 s = fast_sine(v->phase + ((uint32_t)mod << 15));
                 if (v->fenv > 0) v->fenv -= 9;
             } else {
-                /* Track 4/8: Pitch-mapped Synthesized Drum Kit (Kick / Snare / Hat). */
+                /* Pitch-mapped Synthesized Drum Kit (Kick < 40, Snare 40..45, Hat >= 46). */
                 if (v->note < 40U) {
                     /* Punchy 808-style pitch-swept Kick */
                     uint32_t sweep = (uint32_t)(((uint64_t)v->fenv * v->fenv) >> 17);
@@ -448,20 +445,14 @@ FM1_AUDIO_CODE void seq_audio_render(int32_t *output, unsigned frames)
                 }
             }
 
-            /* Balanced loudness per voice (~3x stronger than v0.1). */
-            int32_t gain_mul = (v->timbre == 0U || v->timbre == 3U) ? 3 : 2;
+            /* Centered equal gain (~7/8 of former peak side) across all 16 tracks. */
+            int32_t gain_mul = (v->timbre == SEQ_SND_BASS || v->timbre == SEQ_SND_DRUM) ? 3 : 2;
             int32_t sample = (int32_t)((((int64_t)s * (int64_t)v->env) >> 15) * (int32_t)v->vel * gain_mul) >> 2;
-            if (v->track & 1U) {
-                mix_l += (sample * 6) >> 3;
-                mix_r += sample;
-            } else {
-                mix_l += sample;
-                mix_r += (sample * 6) >> 3;
-            }
+            mix += (sample * 7) >> 3;
             /* Keep the same oscillator alive throughout a legato phrase.
              * Drums retain their one-shot envelope. */
             if (!v->gate) v->env -= 28;
-            else if (v->timbre == 3U || v->env > 18000) v->env -= v->decay;
+            else if (v->timbre == SEQ_SND_DRUM || v->env > 18000) v->env -= v->decay;
             if (v->env <= 0) {
                 v->env = 0;
                 v->active = 0;
@@ -471,21 +462,16 @@ FM1_AUDIO_CODE void seq_audio_render(int32_t *output, unsigned frames)
         if (click_env > 0) {
             click_phase += click_inc;
             int32_t cs = fast_sine(click_phase);
-            int32_t cm = (int32_t)(((int64_t)cs * (int64_t)click_env) >> 9);
-            mix_l += cm;
-            mix_r += cm;
+            mix += (int32_t)(((int64_t)cs * (int64_t)click_env) >> 9);
             click_env -= 46;
             if (click_env < 0) click_env = 0;
         }
 
-        mix_l = (int32_t)(((int64_t)mix_l * (int64_t)vol) >> 7);
-        mix_r = (int32_t)(((int64_t)mix_r * (int64_t)vol) >> 7);
-        if (mix_l > 8388607) mix_l = 8388607;
-        else if (mix_l < -8388608) mix_l = -8388608;
-        if (mix_r > 8388607) mix_r = 8388607;
-        else if (mix_r < -8388608) mix_r = -8388608;
+        mix = (int32_t)(((int64_t)mix * (int64_t)vol) >> 7);
+        if (mix > 8388607) mix = 8388607;
+        else if (mix < -8388608) mix = -8388608;
 
-        output[f * 2U]      = mix_l;
-        output[f * 2U + 1U] = mix_r;
+        output[f * 2U]      = mix;
+        output[f * 2U + 1U] = mix;
     }
 }

@@ -72,6 +72,14 @@ enum seq_dac_mode {
     SEQ_DAC_MODE_COUNT
 };
 
+enum seq_sound {
+    SEQ_SND_EP = 0,
+    SEQ_SND_BASS,
+    SEQ_SND_BELL,
+    SEQ_SND_DRUM,
+    SEQ_SND_COUNT
+};
+
 enum seq_pot_mode {
     SEQ_POT_VOLUME = 0,
     SEQ_POT_SWING,
@@ -332,6 +340,7 @@ typedef struct {
     uint16_t tick_accum;
     uint16_t step_ticks;
     uint8_t  started;
+    uint8_t  jump_next; /* 0 = none, 1..64 = 1-based next Trig step from Aux Jump */
 } seq_lane_rt_t;
 
 typedef struct {
@@ -340,9 +349,10 @@ typedef struct {
     uint8_t  row;
     uint8_t  speed_ticks;
     uint8_t  tick_rem;
-    uint8_t  base_note;
+    uint8_t  base_cnt;
     uint8_t  base_vel;
-    uint8_t  base_chord_inv;
+    uint8_t  base_flags;
+    uint8_t  base_note[5];
 } seq_table_rt_t;
 
 typedef struct {
@@ -363,7 +373,7 @@ typedef struct {
     uint8_t  vel;
     uint8_t  chord_inv;
     uint8_t  gate_ticks;
-    uint8_t  from_fx;    /* 1 = already processed by FX (prevents echo recursion) */
+    uint8_t  from_fx;    /* 0 = pre-FX, 1 = post-FX, >= 0x20 = pre-FX + packed Table (spd<<4|idx) */
     uint8_t  flags;
     uint16_t due_tick;
 } seq_pending_trig_t;
@@ -387,7 +397,6 @@ typedef struct {
     uint8_t  cr_row;
     uint8_t  cr_history[6][8];
     uint16_t sch_step;
-    uint8_t  last_fired;
     uint8_t  prev_src_fired;
     uint8_t  last_gen_note;
     int8_t   last_src_note;
@@ -498,7 +507,7 @@ typedef struct {
  * from an empty step that can extend an outgoing articulation. */
 typedef struct {
     uint8_t note, vel, chord_inv, gate;
-    uint8_t flags, delay, span;
+    uint8_t flags, delay, span, tbl;
 } seq_phrase_step_t;
 
 enum { FREEZE_PITCH, FREEZE_ARMED, FREEZE_PHRASE };
@@ -511,10 +520,11 @@ typedef struct {
     uint8_t        muted;
     uint8_t        solo;
     uint8_t        scale_lock;
+    uint8_t        sound;
     uint8_t        last_note;
     uint8_t        last_vel;
     uint8_t        activity;
-    uint8_t        voice_lead_center;
+    uint8_t        voice_lead_center[SEQ_FX_SLOTS];
     uint8_t        history[8], history_pos, history_size, jump_phase;
     seq_phrase_step_t phrase[8];
     uint8_t        phrase_pos, phrase_size;
@@ -523,7 +533,9 @@ typedef struct {
     int8_t         accum_vel;
     uint16_t       loop_count;
     uint16_t       phase_offset_ticks;
-    uint8_t        strum_alt;
+    uint8_t        strum_alt[SEQ_FX_SLOTS];
+    uint8_t        fx_limit;
+    uint8_t        lead_note;
     seq_table_rt_t tbl_rt;
     seq_lfo_rt_t   lfo_rt[SEQ_LFO_COUNT];
     seq_gen_rt_t   gen_rt;
@@ -579,6 +591,7 @@ typedef struct {
     uint8_t  punch_mask;       /* Live Punch-in FX bitmask */
     uint8_t  punch_latch;      /* 0=Hold momentary, 1=Latch toggle */
     uint8_t  punch_rate;       /* 0=1/8, 1=1/16, 2=1/32, 3=1/64 */
+    uint8_t  punch_drop_track; /* Track held audible while Drop is active */
     int8_t   live_transpose;   /* -12..+12 live melodic performance transpose */
     uint16_t master_adc;
     uint16_t battery_adc;

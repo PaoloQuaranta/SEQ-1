@@ -2,6 +2,7 @@
 #ifndef SEQ_FX_H
 #define SEQ_FX_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "seq_types.h"
 
@@ -15,7 +16,8 @@ uint8_t seq_fx_type_enabled(uint8_t type);
 uint8_t seq_fx_next_type(uint8_t type, int delta);
 const char *seq_fx_param_label(const seq_fx_slot_t *slot, uint8_t param_idx);
 const seq_fx_slot_t *seq_fx_hold(uint8_t track);
-void        seq_fx_param_value(const seq_fx_slot_t *slot, uint8_t param_idx, char *buf);
+const char *seq_fx_notice(uint8_t track, uint8_t slot);
+void        seq_fx_param_value(const seq_fx_slot_t *slot, uint8_t param_idx, char *buf, size_t cap);
 void        seq_fx_set_type(seq_fx_slot_t *slot, uint8_t new_type);
 void        seq_fx_edit_param(seq_fx_slot_t *slot, uint8_t param_idx, int delta);
 
@@ -43,6 +45,6 @@ void seq_fx_reset_lfos(void);
 /* Non-destructive 3-slot MIDI FX + Punch-in FX processor for a triggered step.
  * The primary attack carries step flags through delays. Echoes have their own gates. */
 void seq_fx_process_step(uint8_t track, uint8_t note, uint8_t vel,
-                         uint8_t chord_inv, uint8_t gate_ticks, uint8_t flags);
+                         uint8_t chord_inv, uint8_t gate_ticks, uint8_t flags, uint8_t tbl_cmd);
 
 #endif /* SEQ_FX_H */
